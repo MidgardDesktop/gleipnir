@@ -111,7 +111,7 @@ together). The folder is `midgard-config`'s choice (`MIDGARD_CONFIG_DIR` include
 
 ```toml
 [lockscreen]
-wallpaper = "~/Pictures/wallpaper.png"  # default: plain background
+wallpaper = "~/Pictures/wallpaper.png"  # default: the shared [wallpaper] path, else plain background
 avatar = "~/Pictures/me.png"            # default: ~/.face, else initials
 latitude = 51.5074                      # default: no temperature line
 longitude = -0.1278
@@ -123,6 +123,8 @@ longitude = -0.1278
   panics when stderr is a closed pipe).
 - A missing file or table is silent. A file that does not parse, or a bad value, gives the
   defaults for the whole table and one line on stderr with the file and line.
+- When `[lockscreen]` names no `wallpaper`, the `path` of the shared `[wallpaper]` table is
+  used. A mistake in that table drops only that table.
 - Never write to `config.toml`: other apps share it. For a live test, set
   `MIDGARD_CONFIG_DIR` to a scratch folder.
 - A leftover `lockscreen.toml` (or `.kdl`) in the old folder is not read. The user moves
