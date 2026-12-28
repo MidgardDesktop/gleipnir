@@ -40,14 +40,16 @@ layout:
 
 ```
 src/
-├── main.rs                 # SessionLock app: state machine, update/view wiring
+├── main.rs                  # SessionLock app: boot, update/view wiring, the unlock call
 ├── config.rs                # the [lockscreen] table of config.toml: wallpaper, lat/lon, avatar
 ├── auth.rs                  # Authenticator trait + PAM impl (a future greeter reuses this)
+├── wallpaper.rs             # wallpaper decoding; any failure gives the plain background
 └── modules/
     ├── mod.rs
-    ├── clock.rs              # Stage 3 — centred clock/date, panel's module pattern
-    ├── temperature.rs        # Stage 5 — Open-Meteo, hidden on failure
-    └── reveal.rs             # Stage 4 — avatar → name → password flow
+    ├── clock.rs             # centred clock/date, panel's module pattern
+    ├── temperature.rs       # Open-Meteo, hidden on failure
+    ├── reveal.rs            # the state machine; avatar → name → password flow
+    └── wake.rs              # the fade-in of the reveal; drawing only
 ```
 
 ### State machine (the security core — binding)
@@ -185,8 +187,8 @@ sudo install -Dm644 contrib/pam/midgard-lockscreen /etc/pam.d/midgard-lockscreen
 ```
 
 Never guess at a root-owned file's contents either — where PAM/rosec wiring is
-involved, the relevant docs are read first (the comments in
-`contrib/pam/midgard-lockscreen` name them) and the file is built from them, not assumed.
+involved, the relevant docs are read first (for rosec, its PAM documentation, linked in the
+comments of `contrib/pam/midgard-lockscreen`) and the file is built from them, not assumed.
 
 ## The nested-niri testing rule (binding)
 
@@ -250,7 +252,7 @@ kill %1   # or: pkill -f 'niri -c /tmp/nested-niri.kdl'
   after Stage 6's security review, from a terminal Jordan drives himself, and only with
   the real PAM stack in place (Stage 7).
 - Stage 2 ran this exact procedure end to end (lock, forced 1.5 scale, Escape via an
-  injected key event, clean unlock) — see its handoff for the results.
+  injected key event, clean unlock).
 
 ## Conventions
 
