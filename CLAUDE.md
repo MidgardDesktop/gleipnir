@@ -131,6 +131,8 @@ longitude = -0.1278
   it by hand: add `[lockscreen]` to `config.toml`, copy the old lines below it, delete the
   old file.
 - The wallpaper cache is in `$XDG_CACHE_HOME/midgard`, else `~/.cache/midgard`.
+- `contrib/pages/lockscreen.toml` describes this table for the settings app (ivaldi). A new
+  or changed key changes it too; a test in `config.rs` compares them.
 
 ## Design language (binding — libmidgard is the authority)
 
@@ -313,7 +315,8 @@ If release-guard goes red, someone loosened the cfg on the guard — that is a s
 finding (the unlock-edge rule), not a build problem to fix by deleting the job.
 `pkgbuild-release.yml` + `contrib/aur/PKGBUILD` (copied from the siblings' setup)
 attach a filled-in Arch PKGBUILD to each GitHub release; the package installs the
-binary, its `midgard-lockscreen` symlink, the PAM policy (`backup=`-protected), and
+binary, its `midgard-lockscreen` symlink, the PAM policy (`backup=`-protected), the
+settings page (`contrib/pages/lockscreen.toml`, to `/usr/share/midgard/pages`), and
 licenses. It replaces `saola-lockscreen` and deliberately does not provide it (see the
 PKGBUILD's comment); the session app (saola-session, to be `vordr`) must change with it.
 Release tags are `v<version>`; releases up to 0.3.0 were tagged `saola-lockscreen-v*`,
