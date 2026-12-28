@@ -172,16 +172,20 @@ pub(crate) fn read(
     let loaded = file.load::<LockscreenConfig>(TABLE);
     let mut settings = loaded.settings;
     let mut lines = Vec::new();
-    lines.extend(loaded.error.map(refused));
+    let own_error = loaded.error.map(one_line);
+    if let Some(error) = &own_error {
+        lines.push(format!("{error} — using the default settings"));
+    }
     // The shared table is read only when it is needed, so that a mistake in it
     // is not reported by an app that does not use it.
     if settings.wallpaper.is_none() {
         let shared = file.load::<Wallpaper>(WALLPAPER_TABLE);
         settings.wallpaper = shared.settings.path;
-        if let Some(line) = shared.error.map(refused) {
-            // A file that does not parse fails both reads in the same words.
-            if !lines.contains(&line) {
-                lines.push(line);
+        if let Some(error) = shared.error.map(one_line) {
+            // A file that does not parse fails both reads with the same error,
+            // and the line above has already reported it.
+            if own_error.as_ref() != Some(&error) {
+                lines.push(format!("{error} — not using the shared wallpaper"));
             }
         }
     }
@@ -202,11 +206,9 @@ pub(crate) fn read(
     (settings, lines)
 }
 
-/// The line for a table that could not be used.
-fn refused(error: ConfigError) -> String {
-    // A parser's message can span lines; the promise is one line.
-    let error = error.to_string().replace('\n', " ");
-    format!("{error} — using the default settings")
+/// `error` on one line: a parser's message can span several.
+fn one_line(error: ConfigError) -> String {
+    error.to_string().replace('\n', " ")
 }
 
 /// Run `read` on a thread and wait at most `limit` for its settings. The
@@ -309,6 +311,10 @@ mod tests {
         let place = format!("{}:{line}:", dir.0.join("config.toml").display());
         assert!(message.contains(&place), "{message}");
         assert!(!message.contains('\n'), "{message}");
+        assert!(
+            message.ends_with(" — using the default settings"),
+            "{message}"
+        );
     }
 
     #[test]
@@ -413,6 +419,11 @@ mod tests {
             let place = format!("{}:4:", dir.0.join("config.toml").display());
             assert!(message.contains(&place), "{message}");
             assert!(!message.contains('\n'), "{message}");
+            // Only the shared image is dropped: `[lockscreen]` still applies.
+            assert!(
+                message.ends_with(" — not using the shared wallpaper"),
+                "{message}"
+            );
         }
     }
 
