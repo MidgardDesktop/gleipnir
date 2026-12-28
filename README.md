@@ -3,13 +3,13 @@
 `gleipnir` (alias `midgard-lockscreen`, formerly `saola-lockscreen`) is the session
 locker for **Saola**, a Linux desktop environment written in Rust, targeting the **niri**
 Wayland compositor via `ext-session-lock-v1`. Themed entirely
-from [libmidgard](https://github.com/JorDunn/libmidgard), which draws it with the theme and
+from [libmidgard](https://github.com/MidgardDesktop/libmidgard), which draws it with the theme and
 mode you select (see [Theme](#theme)); this crate hardcodes no color or size of its own. Closest sibling:
-[saola-panel](https://github.com/JorDunn/saola-panel), the status bar, whose
+[saola-panel](https://github.com/MidgardDesktop/hlidskjalf), the status bar, whose
 conventions (module pattern, repo layout, PLAN.md-driven history) this crate copies.
 
 The binding spec is the "Lock" surface of the
-[Midgard style guide](https://github.com/JorDunn/libmidgard/blob/libmidgard-v2.4.1/design/MIDGARD-STYLE-GUIDE.md): wallpaper ground; clock, date, and
+[Midgard style guide](https://github.com/MidgardDesktop/libmidgard/blob/libmidgard-v2.4.1/design/MIDGARD-STYLE-GUIDE.md): wallpaper ground; clock, date, and
 temperature centred; nothing else at rest. Click or any key reveals an avatar, the
 user's display name, and a password field. Authentication is PAM, run on a blocking
 thread so the UI never stalls.
@@ -135,7 +135,7 @@ mode = "dark"       # "light", "dark" or "auto"
 - A missing or broken `theme.toml` or theme file never stops the lock screen: at start it
   uses the built-in default theme, and later it keeps the theme it has.
 
-The [style guide](https://github.com/JorDunn/libmidgard/blob/libmidgard-v2.4.1/design/MIDGARD-STYLE-GUIDE.md#10-configuration) describes the file.
+The [style guide](https://github.com/MidgardDesktop/libmidgard/blob/libmidgard-v2.4.1/design/MIDGARD-STYLE-GUIDE.md#10-configuration) describes the file.
 
 ## Configuring it
 
@@ -237,8 +237,8 @@ You can delete the old cache, `~/.cache/saola/lockscreen-wallpaper.rgba`.
 
 The lock surface is a **shell surface**: every style helper gets `Chrome::Shell`, and the
 selected theme decides whether that is light or dark. Every color, shape and size comes from
-[libmidgard](https://github.com/JorDunn/libmidgard)'s theme; the code hardcodes none. The
-[style guide at 2.4.1](https://github.com/JorDunn/libmidgard/blob/libmidgard-v2.4.1/design/MIDGARD-STYLE-GUIDE.md)
+[libmidgard](https://github.com/MidgardDesktop/libmidgard)'s theme; the code hardcodes none. The
+[style guide at 2.4.1](https://github.com/MidgardDesktop/libmidgard/blob/libmidgard-v2.4.1/design/MIDGARD-STYLE-GUIDE.md)
 and this repo's `CLAUDE.md` are the binding references.
 
 ## Docs
@@ -250,10 +250,10 @@ fixing.
 
 ## Credits
 
-- [libmidgard](https://github.com/JorDunn/libmidgard) — the design system this crate
+- [libmidgard](https://github.com/MidgardDesktop/libmidgard) — the design system this crate
   is themed from entirely; every color, size, and typography choice on screen traces
   back to it.
-- [saola-panel](https://github.com/JorDunn/saola-panel) — the status bar this crate's
+- [saola-panel](https://github.com/MidgardDesktop/hlidskjalf) — the status bar this crate's
   repo layout, module pattern, and PLAN.md-driven build history are copied from.
 
 ## Contributing

@@ -20,12 +20,12 @@ dev-unlock = []
 #
 # `live` adds `midgard::live`, which loads the theme the user selected in
 # `~/.config/midgard/theme.toml`. It needs iced's `tokio` executor (below).
-libmidgard = { git = "https://github.com/JorDunn/libmidgard", tag = "libmidgard-v2.4.1", version = "2.4.1", features = ["live"] }
+libmidgard = { git = "https://github.com/MidgardDesktop/libmidgard", tag = "libmidgard-v2.4.1", version = "2.4.1", features = ["live"] }
 # The settings file all Midgard apps share, `~/.config/midgard/config.toml`
 # (`src/config.rs` reads its `[lockscreen]` table). Same repository and tag as
 # `libmidgard` above: bump them together. No features: `watch` and `state` are
 # for apps that follow the file or keep a history, and a locker does neither.
-midgard-config = { git = "https://github.com/JorDunn/libmidgard", tag = "libmidgard-v2.4.1", version = "2.4.1" }
+midgard-config = { git = "https://github.com/MidgardDesktop/libmidgard", tag = "libmidgard-v2.4.1", version = "2.4.1" }
 # `midgard-config` fills in a type that implements `serde::Deserialize`, so the
 # derive macro has to be named by a direct dependency. serde is already in the
 # build.

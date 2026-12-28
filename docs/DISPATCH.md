@@ -7,7 +7,7 @@ lives in the `github-orchestrator` skill; keep only this repo's facts here.
 
 -   Owner: JorDunn
 -   Project: 2
--   Repo: JorDunn/gleipnir
+-   Repo: MidgardDesktop/gleipnir
 -   Promotion: epic
 -   Waiting: #8
 
@@ -86,7 +86,7 @@ slot as usual.
 
 | Repo                 | Path                      | Worked by     |
 | -------------------- | ------------------------- | ------------- |
-| `JorDunn/libmidgard` | `~/Developer/saola-theme` | `saola-theme` |
+| `MidgardDesktop/libmidgard` | `~/Developer/saola-theme` | `saola-theme` |
 
 ## Release notes
 
