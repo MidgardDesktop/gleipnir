@@ -611,8 +611,10 @@ mod tests {
 
         let (config, lines) = Scratch::new("page").load(&written);
         assert!(lines.is_empty(), "{lines:?}");
-        // No `..` here: a new setting does not compile until it is named, and
-        // then fails until the page sets it.
+        // No `..` here: a new setting stops this test compiling until it is
+        // named below. Naming it is not enough: whoever adds it must also add
+        // an assertion here, the key to the expected list above, and a control
+        // to the page file.
         let LockscreenConfig {
             wallpaper,
             latitude,
