@@ -610,6 +610,32 @@ mod tests {
         assert_eq!(decode_cache(encoded, 42), None);
     }
 
+    /// The app can exit part way through a write, which leaves a partial
+    /// temporary file. It is not at the path the cache is read from, and the
+    /// next write replaces it.
+    #[test]
+    fn a_partial_temporary_cache_file_is_never_read_and_is_replaced() {
+        let dir =
+            std::env::temp_dir().join(format!("gleipnir-wallpaper-tmp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create the scratch dir");
+        let cache = dir.join("lockscreen-wallpaper.rgba");
+        let tmp = cache.with_extension("rgba.tmp");
+        let whole = encode_cache(42, 1, 1, &[1, 2, 3, 255]);
+        // Longer than the next write, so that a write that did not truncate
+        // would leave some of it behind.
+        std::fs::write(&tmp, vec![7u8; whole.len() * 2]).expect("write the partial file");
+        assert!(!cache.exists());
+
+        write_cache(&cache, &whole);
+
+        let written = std::fs::read(&cache).expect("read the cache");
+        let tmp_left = tmp.exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(decode_cache(written, 42), Some((1, 1, vec![1, 2, 3, 255])));
+        assert!(!tmp_left);
+    }
+
     /// A file shorter than the header itself misses without panicking.
     #[test]
     fn undersized_cache_misses() {
