@@ -85,6 +85,9 @@ package() {
   # denies every unlock attempt (see the file's own comments for why the
   # account stack is not optional).
   install -Dm644 contrib/pam/midgard-lockscreen "$pkgdir/etc/pam.d/midgard-lockscreen"
+  # The settings page that the Midgard settings app (ivaldi) draws. It looks
+  # for page files in this folder.
+  install -Dm644 contrib/pages/lockscreen.toml "$pkgdir/usr/share/midgard/pages/lockscreen.toml"
   install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
   install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
 }

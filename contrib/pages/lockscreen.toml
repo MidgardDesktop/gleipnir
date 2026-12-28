@@ -1,0 +1,49 @@
+# The settings page of the lock screen, for the Midgard settings app (ivaldi).
+# It describes the [lockscreen] table of config.toml. The format is
+# docs/PAGE-FORMAT.md in https://github.com/MidgardDesktop/ivaldi.
+# A test in src/config.rs keeps the keys in step with the app.
+
+schema = 1
+title = "Lock screen"
+table = "lockscreen"
+help = "The lock screen reads these settings when it starts. A change applies from the next lock."
+keywords = ["lock", "password", "wallpaper", "background", "avatar", "picture", "temperature", "weather", "location"]
+
+[[section]]
+title = "Pictures"
+
+[[section.control]]
+type = "file"
+key = "wallpaper"
+label = "Wallpaper"
+help = "An image for the lock screen only. Without one, it shows the desktop's shared wallpaper, or a plain background if there is none."
+extensions = ["png", "jpg", "jpeg", "webp"]
+unset-label = "Shared wallpaper"
+
+[[section.control]]
+type = "file"
+key = "avatar"
+label = "Avatar"
+help = "Your picture above the password field. Without one, it shows ~/.face, or your initials."
+extensions = ["png", "jpg", "jpeg", "webp"]
+unset-label = "~/.face or initials"
+
+[[section]]
+title = "Outdoor temperature"
+help = """\
+    Set both values to show the temperature under the date. While the screen \
+    is locked, they are sent to api.open-meteo.com."""
+
+[[section.control]]
+type = "decimal"
+key = "latitude"
+label = "Latitude"
+help = "Degrees north. Use a number below zero for south."
+unset-label = "Not set"
+
+[[section.control]]
+type = "decimal"
+key = "longitude"
+label = "Longitude"
+help = "Degrees east. Use a number below zero for west."
+unset-label = "Not set"

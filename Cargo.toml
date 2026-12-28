@@ -160,3 +160,7 @@ serde_json = "1"
 # messages (the unlock above all) come out of it. iced uses this crate but does
 # not export `into_stream`. It is already in the tree, so it adds nothing.
 iced_runtime = "0.14"
+# Reads the settings page file (`contrib/pages/lockscreen.toml`) in the test
+# that compares it with `src/config.rs`. Already in the tree through
+# `midgard-config`.
+toml = "0.9"
