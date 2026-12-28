@@ -86,7 +86,7 @@ slot as usual.
 
 | Repo                 | Path                      | Worked by     |
 | -------------------- | ------------------------- | ------------- |
-| `MidgardDesktop/libmidgard` | `~/Developer/saola-theme` | `saola-theme` |
+| `MidgardDesktop/libmidgard` | `~/Developer/libmidgard`  | `libmidgard`  |
 
 ## Release notes
 
