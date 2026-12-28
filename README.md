@@ -9,7 +9,7 @@ mode you select (see [Theme](#theme)); this crate hardcodes no color or size of 
 conventions (module pattern, repo layout, PLAN.md-driven history) this crate copies.
 
 The binding spec is the "Lock" surface of the
-[Midgard style guide](https://github.com/MidgardDesktop/libmidgard/blob/libmidgard-v2.4.1/design/MIDGARD-STYLE-GUIDE.md): wallpaper ground; clock, date, and
+[Midgard style guide](https://github.com/MidgardDesktop/libmidgard/blob/libmidgard-v2.6.0/design/MIDGARD-STYLE-GUIDE.md): wallpaper ground; clock, date, and
 temperature centred; nothing else at rest. Click or any key reveals an avatar, the
 user's display name, and a password field. Authentication is PAM, run on a blocking
 thread so the UI never stalls.
@@ -135,7 +135,7 @@ mode = "dark"       # "light", "dark" or "auto"
 - A missing or broken `theme.toml` or theme file never stops the lock screen: at start it
   uses the built-in default theme, and later it keeps the theme it has.
 
-The [style guide](https://github.com/MidgardDesktop/libmidgard/blob/libmidgard-v2.4.1/design/MIDGARD-STYLE-GUIDE.md#10-configuration) describes the file.
+The [style guide](https://github.com/MidgardDesktop/libmidgard/blob/libmidgard-v2.6.0/design/MIDGARD-STYLE-GUIDE.md#10-configuration) describes the file.
 
 ## Configuring it
 
@@ -238,7 +238,7 @@ You can delete the old cache, `~/.cache/saola/lockscreen-wallpaper.rgba`.
 The lock surface is a **shell surface**: every style helper gets `Chrome::Shell`, and the
 selected theme decides whether that is light or dark. Every color, shape and size comes from
 [libmidgard](https://github.com/MidgardDesktop/libmidgard)'s theme; the code hardcodes none. The
-[style guide at 2.4.1](https://github.com/MidgardDesktop/libmidgard/blob/libmidgard-v2.4.1/design/MIDGARD-STYLE-GUIDE.md)
+[style guide at 2.6.0](https://github.com/MidgardDesktop/libmidgard/blob/libmidgard-v2.6.0/design/MIDGARD-STYLE-GUIDE.md)
 and this repo's `CLAUDE.md` are the binding references.
 
 ## Docs

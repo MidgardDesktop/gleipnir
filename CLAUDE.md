@@ -8,7 +8,7 @@ bar) — this file is derived from its `CLAUDE.md`. Themed from
 waycrate sibling of the panel's `iced_layershell`), PAM via `pam-client2`.
 
 The design source of truth is the
-[Midgard style guide at 2.4.1](https://github.com/MidgardDesktop/libmidgard/blob/libmidgard-v2.4.1/design/MIDGARD-STYLE-GUIDE.md),
+[Midgard style guide at 2.6.0](https://github.com/MidgardDesktop/libmidgard/blob/libmidgard-v2.6.0/design/MIDGARD-STYLE-GUIDE.md),
 the "Lock" surface especially — wallpaper ground; clock, date, temperature centred;
 nothing else at rest; click reveals avatar → name → password. Full context and the
 decisions behind this crate live in this repo's `PLAN.md` — its **Architecture** section
@@ -239,7 +239,7 @@ kill %1   # or: pkill -f 'niri -c /tmp/nested-niri.kdl'
 ## Conventions
 
 - The `libmidgard` dependency is pinned to a release tag (currently
-  `tag = "libmidgard-v2.4.1"`, with a matching `version`, feature `live`). Bumping it is a
+  `tag = "libmidgard-v2.6.0"`, with a matching `version`, feature `live`). Bumping it is a
   deliberate, reviewed change — never switch to `branch = "main"`. Update the style guide
   links with every bump. `live` needs iced's `tokio` feature.
 - **PAM crate: `pam-client2`.** Survey (2026-08-02) of the three live options on
