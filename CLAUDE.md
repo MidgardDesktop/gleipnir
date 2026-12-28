@@ -8,7 +8,7 @@ bar) — this file is derived from its `CLAUDE.md`. Themed from
 waycrate sibling of the panel's `iced_layershell`), PAM via `pam-client2`.
 
 The design source of truth is the
-[Midgard style guide at 2.4.1](https://github.com/MidgardDesktop/libmidgard/blob/libmidgard-v2.4.1/design/MIDGARD-STYLE-GUIDE.md),
+[Midgard style guide at 2.6.0](https://github.com/MidgardDesktop/libmidgard/blob/libmidgard-v2.6.0/design/MIDGARD-STYLE-GUIDE.md),
 the "Lock" surface especially — wallpaper ground; clock, date, temperature centred;
 nothing else at rest; click reveals avatar → name → password. Full context and the
 decisions behind this crate live in this repo's `PLAN.md` — its **Architecture** section
@@ -111,7 +111,7 @@ together). The folder is `midgard-config`'s choice (`MIDGARD_CONFIG_DIR` include
 
 ```toml
 [lockscreen]
-wallpaper = "~/Pictures/wallpaper.png"  # default: plain background
+wallpaper = "~/Pictures/wallpaper.png"  # default: the shared [wallpaper] path, else plain background
 avatar = "~/Pictures/me.png"            # default: ~/.face, else initials
 latitude = 51.5074                      # default: no temperature line
 longitude = -0.1278
@@ -123,6 +123,8 @@ longitude = -0.1278
   panics when stderr is a closed pipe).
 - A missing file or table is silent. A file that does not parse, or a bad value, gives the
   defaults for the whole table and one line on stderr with the file and line.
+- When `[lockscreen]` names no `wallpaper`, the `path` of the shared `[wallpaper]` table is
+  used. A mistake in that table drops only that table.
 - Never write to `config.toml`: other apps share it. For a live test, set
   `MIDGARD_CONFIG_DIR` to a scratch folder.
 - A leftover `lockscreen.toml` (or `.kdl`) in the old folder is not read. The user moves
@@ -239,7 +241,7 @@ kill %1   # or: pkill -f 'niri -c /tmp/nested-niri.kdl'
 ## Conventions
 
 - The `libmidgard` dependency is pinned to a release tag (currently
-  `tag = "libmidgard-v2.4.1"`, with a matching `version`, feature `live`). Bumping it is a
+  `tag = "libmidgard-v2.6.0"`, with a matching `version`, feature `live`). Bumping it is a
   deliberate, reviewed change — never switch to `branch = "main"`. Update the style guide
   links with every bump. `live` needs iced's `tokio` feature.
 - **PAM crate: `pam-client2`.** Survey (2026-08-02) of the three live options on
