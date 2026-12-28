@@ -1,14 +1,14 @@
 # gleipnir — agent instructions
 
 Session locker for Saola, a Linux desktop environment built in Rust. Closest sibling and
-convention source: [saola-panel](https://github.com/JorDunn/saola-panel) (the status
+convention source: [saola-panel](https://github.com/MidgardDesktop/hlidskjalf) (the status
 bar) — this file is derived from its `CLAUDE.md`. Themed from
-[libmidgard](https://github.com/JorDunn/libmidgard). Target compositor: **niri**
+[libmidgard](https://github.com/MidgardDesktop/libmidgard). Target compositor: **niri**
 (`ext-session-lock-v1`). Stack: stable iced 0.14 + `iced_sessionlock` 0.19.1 (the
 waycrate sibling of the panel's `iced_layershell`), PAM via `pam-client2`.
 
 The design source of truth is the
-[Midgard style guide at 2.4.1](https://github.com/JorDunn/libmidgard/blob/libmidgard-v2.4.1/design/MIDGARD-STYLE-GUIDE.md),
+[Midgard style guide at 2.4.1](https://github.com/MidgardDesktop/libmidgard/blob/libmidgard-v2.4.1/design/MIDGARD-STYLE-GUIDE.md),
 the "Lock" surface especially — wallpaper ground; clock, date, temperature centred;
 nothing else at rest; click reveals avatar → name → password. Full context and the
 decisions behind this crate live in this repo's `PLAN.md` — its **Architecture** section

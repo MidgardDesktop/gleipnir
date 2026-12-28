@@ -6,7 +6,7 @@ root-requiring command (this repo's `CLAUDE.md`, "the sudo rule"). Every
 command below is for Jordan to run and verify himself.
 
 **Superseded for idle/before-sleep wiring:** `saola-session` exists now
-(github.com/JorDunn/saola-session — the component PLAN.md's Architecture
+(github.com/MidgardDesktop/vordr — the component PLAN.md's Architecture
 section anticipated) and owns idle-timeout and before-sleep locking as a real
 daemon; its package even lists this crate as a dependency. Sections 2 and 3
 below are kept as the standalone fallback for a machine running this locker
