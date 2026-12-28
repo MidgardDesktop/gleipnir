@@ -10,12 +10,11 @@ waycrate sibling of the panel's `iced_layershell`), PAM via `pam-client2`.
 The design source of truth is the
 [Midgard style guide at 2.6.0](https://github.com/MidgardDesktop/libmidgard/blob/libmidgard-v2.6.0/design/MIDGARD-STYLE-GUIDE.md),
 the "Lock" surface especially — wallpaper ground; clock, date, temperature centred;
-nothing else at rest; click reveals avatar → name → password. Full context and the
-decisions behind this crate live in this repo's `PLAN.md` — its **Architecture** section
-is binding and every stage subagent must read it before making changes; this file is
-the second required read. (Where `PLAN.md` or a source comment names "ink",
-"accent-light" or a § of the old Saola guide, the theme's roles and the guide above
-apply.)
+nothing else at rest; click reveals avatar → name → password. This file is
+the one required read before making changes, and its **Architecture** section is binding.
+(Some source comments cite an early build plan that is not in the repository; this file
+applies instead. Where one names "ink", "accent-light" or a § of the old Saola guide, the
+theme's roles and the guide above apply.)
 
 ## Commands
 
@@ -41,14 +40,16 @@ layout:
 
 ```
 src/
-├── main.rs                 # SessionLock app: state machine, update/view wiring
+├── main.rs                  # SessionLock app: boot, update/view wiring, the unlock call
 ├── config.rs                # the [lockscreen] table of config.toml: wallpaper, lat/lon, avatar
 ├── auth.rs                  # Authenticator trait + PAM impl (a future greeter reuses this)
+├── wallpaper.rs             # wallpaper decoding; any failure gives the plain background
 └── modules/
     ├── mod.rs
-    ├── clock.rs              # Stage 3 — centred clock/date, panel's module pattern
-    ├── temperature.rs        # Stage 5 — Open-Meteo, hidden on failure
-    └── reveal.rs             # Stage 4 — avatar → name → password flow
+    ├── clock.rs             # centred clock/date, panel's module pattern
+    ├── temperature.rs       # Open-Meteo, hidden on failure
+    ├── reveal.rs            # the state machine; avatar → name → password flow
+    └── wake.rs              # the fade-in of the reveal; drawing only
 ```
 
 ### State machine (the security core — binding)
@@ -102,6 +103,19 @@ fallback). Centred stack: clock (`TypeRole::Clock`), date and temperature
 override, else `~/.face`, else an initials disc), user's display name (GECOS), password
 field (`text_input::prompt`). Failed attempt: error copy in `status.danger`, field ringed
 and cleared, machine back to `Revealed`.
+
+### Module rules (binding)
+
+- Authentication stays in `auth.rs` and the reveal flow in `modules::reveal`; `main.rs`
+  only wires them together, so that a greeter can reuse both.
+- The PAM service name is `midgard-lockscreen` (`auth::SERVICE`), the same as the file in
+  `contrib/pam/`. The locker runs PAM's `auth` and `account` phases only, never `session`,
+  so a module that works in the `session` phase does nothing here.
+- The temperature is the outdoor one from Open-Meteo, which needs no API key. With no
+  coordinates, or after any failed fetch, the line is not drawn; there is no error text.
+  A fetch never delays the lock.
+- The state machine is tested with fake `Authenticator`s, and response parsing with fixed
+  JSON. Unit tests never call PAM or the network.
 
 ## Settings (binding)
 
@@ -173,8 +187,8 @@ sudo install -Dm644 contrib/pam/midgard-lockscreen /etc/pam.d/midgard-lockscreen
 ```
 
 Never guess at a root-owned file's contents either — where PAM/rosec wiring is
-involved, the relevant docs are read first (see Stage 7 in `PLAN.md`) and the file is
-built from them, not assumed.
+involved, the relevant docs are read first (for rosec, its PAM documentation, linked in the
+comments of `contrib/pam/midgard-lockscreen`) and the file is built from them, not assumed.
 
 ## The nested-niri testing rule (binding)
 
@@ -238,7 +252,7 @@ kill %1   # or: pkill -f 'niri -c /tmp/nested-niri.kdl'
   after Stage 6's security review, from a terminal Jordan drives himself, and only with
   the real PAM stack in place (Stage 7).
 - Stage 2 ran this exact procedure end to end (lock, forced 1.5 scale, Escape via an
-  injected key event, clean unlock) — see its handoff for the results.
+  injected key event, clean unlock).
 
 ## Conventions
 
