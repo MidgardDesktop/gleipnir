@@ -20,12 +20,12 @@ dev-unlock = []
 #
 # `live` adds `midgard::live`, which loads the theme the user selected in
 # `~/.config/midgard/theme.toml`. It needs iced's `tokio` executor (below).
-libmidgard = { git = "https://github.com/MidgardDesktop/libmidgard", tag = "libmidgard-v2.4.1", version = "2.4.1", features = ["live"] }
+libmidgard = { git = "https://github.com/MidgardDesktop/libmidgard", tag = "libmidgard-v2.6.0", version = "2.6.0", features = ["live"] }
 # The settings file all Midgard apps share, `~/.config/midgard/config.toml`
 # (`src/config.rs` reads its `[lockscreen]` table). Same repository and tag as
 # `libmidgard` above: bump them together. No features: `watch` and `state` are
 # for apps that follow the file or keep a history, and a locker does neither.
-midgard-config = { git = "https://github.com/MidgardDesktop/libmidgard", tag = "libmidgard-v2.4.1", version = "2.4.1" }
+midgard-config = { git = "https://github.com/MidgardDesktop/libmidgard", tag = "libmidgard-v2.6.0", version = "2.6.0" }
 # `midgard-config` fills in a type that implements `serde::Deserialize`, so the
 # derive macro has to be named by a direct dependency. serde is already in the
 # build.
@@ -160,3 +160,7 @@ serde_json = "1"
 # messages (the unlock above all) come out of it. iced uses this crate but does
 # not export `into_stream`. It is already in the tree, so it adds nothing.
 iced_runtime = "0.14"
+# Reads the settings page file (`contrib/pages/lockscreen.toml`) in the test
+# that compares it with `src/config.rs`. Already in the tree through
+# `midgard-config`.
+toml = "0.9"

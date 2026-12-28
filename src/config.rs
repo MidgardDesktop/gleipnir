@@ -14,6 +14,10 @@
 //! [`LockscreenConfig`] through serde's `Deserialize` trait. The settings are
 //! read **once**, at start. This module never writes to the file.
 //!
+//! With no `wallpaper` of its own, the locker draws the image of the shared
+//! `[wallpaper]` table (`path`), the one the desktop shows. That table's type
+//! is [`midgard_config::Wallpaper`].
+//!
 //! # Nothing here may stop the lock
 //!
 //! The settings are read *before* the session is locked, so a problem with
@@ -38,12 +42,15 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use midgard_config::Config;
+use midgard_config::{Config, ConfigError, Wallpaper};
 use serde::de::{self, value::MapAccessDeserializer, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 
 /// The locker's table in `config.toml`.
 const TABLE: &str = "lockscreen";
+
+/// The table every Midgard app reads the desktop image from.
+const WALLPAPER_TABLE: &str = "wallpaper";
 
 /// How long the lock waits for the settings. A local file takes well under a
 /// millisecond.
@@ -53,7 +60,8 @@ const LOAD_LIMIT: Duration = Duration::from_secs(1);
 /// second value behind an absent key, only "draw nothing" or "look elsewhere".
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LockscreenConfig {
-    /// The wallpaper ground, cover-fit. A leading `~/` is `$HOME`.
+    /// The wallpaper ground, cover-fit. A leading `~/` is `$HOME`. When
+    /// `[lockscreen]` names none, this is the shared `[wallpaper]` `path`.
     pub wallpaper: Option<PathBuf>,
     /// Degrees north, for the Open-Meteo temperature. Always finite.
     pub latitude: Option<f64>,
@@ -156,17 +164,30 @@ impl LockscreenConfig {
 
 /// The settings in `file`, and the lines to write to stderr about them and
 /// about a leftover settings file in `old_dir`.
-fn read(
+pub(crate) fn read(
     file: &Config,
     old_dir: Option<&Path>,
     new_dir: Option<&Path>,
 ) -> (LockscreenConfig, Vec<String>) {
     let loaded = file.load::<LockscreenConfig>(TABLE);
+    let mut settings = loaded.settings;
     let mut lines = Vec::new();
-    if let Some(error) = &loaded.error {
-        // A parser's message can span lines; the promise is one line.
-        let error = error.to_string().replace('\n', " ");
+    let own_error = loaded.error.map(one_line);
+    if let Some(error) = &own_error {
         lines.push(format!("{error} — using the default settings"));
+    }
+    // The shared table is read only when it is needed, so that a mistake in it
+    // is not reported by an app that does not use it.
+    if settings.wallpaper.is_none() {
+        let shared = file.load::<Wallpaper>(WALLPAPER_TABLE);
+        settings.wallpaper = shared.settings.path;
+        if let Some(error) = shared.error.map(one_line) {
+            // A file that does not parse fails both reads with the same error,
+            // and the line above has already reported it.
+            if own_error.as_ref() != Some(&error) {
+                lines.push(format!("{error} — not using the shared wallpaper"));
+            }
+        }
     }
     if let (Some(old_dir), Some(new_dir)) = (old_dir, new_dir) {
         let leftover = ["lockscreen.toml", "lockscreen.kdl"]
@@ -182,7 +203,12 @@ fn read(
             ));
         }
     }
-    (loaded.settings, lines)
+    (settings, lines)
+}
+
+/// `error` on one line: a parser's message can span several.
+fn one_line(error: ConfigError) -> String {
+    error.to_string().replace('\n', " ")
 }
 
 /// Run `read` on a thread and wait at most `limit` for its settings. The
@@ -285,6 +311,10 @@ mod tests {
         let place = format!("{}:{line}:", dir.0.join("config.toml").display());
         assert!(message.contains(&place), "{message}");
         assert!(!message.contains('\n'), "{message}");
+        assert!(
+            message.ends_with(" — using the default settings"),
+            "{message}"
+        );
     }
 
     #[test]
@@ -335,6 +365,75 @@ mod tests {
             }
         );
         assert!(lines.is_empty(), "{lines:?}");
+    }
+
+    #[test]
+    fn the_shared_wallpaper_is_used_when_the_lockscreen_names_none() {
+        let dir = Scratch::new("shared");
+        for contents in [
+            "[wallpaper]\npath = \"/opt/shared.png\"\n",
+            "[wallpaper]\npath = \"/opt/shared.png\"\n[lockscreen]\nlatitude = 1\n",
+        ] {
+            let (config, lines) = dir.load(contents);
+            assert_eq!(config.wallpaper, Some("/opt/shared.png".into()));
+            assert!(lines.is_empty(), "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn a_leading_tilde_in_the_shared_wallpaper_is_the_home_folder() {
+        let home = std::env::var_os("HOME").map(PathBuf::from).expect("$HOME");
+        let dir = Scratch::new("shared-tilde");
+        let (config, _) = dir.load("[wallpaper]\npath = \"~/w.png\"\n");
+        assert_eq!(config.wallpaper, Some(home.join("w.png")));
+    }
+
+    #[test]
+    fn the_lockscreen_wallpaper_wins_over_the_shared_one() {
+        let dir = Scratch::new("own-wins");
+        // The shared table is not even looked at, so its mistake is silent.
+        for shared in ["path = \"/opt/shared.png\"", "path = 42"] {
+            let (config, lines) = dir.load(&format!(
+                "[wallpaper]\n{shared}\n[lockscreen]\nwallpaper = \"/opt/own.png\"\n"
+            ));
+            assert_eq!(config.wallpaper, Some("/opt/own.png".into()));
+            assert!(lines.is_empty(), "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn a_broken_wallpaper_table_is_refused_and_leaves_the_rest() {
+        let dir = Scratch::new("shared-broken");
+        for bad in [
+            "path = 42",
+            "path = \"relative.png\"",
+            "use_on_login_screen = 1",
+        ] {
+            let (config, lines) =
+                dir.load(&format!("[lockscreen]\nlatitude = 1\n[wallpaper]\n{bad}\n"));
+            assert_eq!(config.wallpaper, None, "{bad}");
+            assert_eq!(config.latitude, Some(1.0), "{bad}");
+            let [message] = &lines[..] else {
+                panic!("expected one line for {bad}, got {lines:?}");
+            };
+            let place = format!("{}:4:", dir.0.join("config.toml").display());
+            assert!(message.contains(&place), "{message}");
+            assert!(!message.contains('\n'), "{message}");
+            // Only the shared image is dropped: `[lockscreen]` still applies.
+            assert!(
+                message.ends_with(" — not using the shared wallpaper"),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_broken_lockscreen_table_still_gets_the_shared_wallpaper() {
+        let dir = Scratch::new("shared-broken-own");
+        let (config, lines) =
+            dir.load("[lockscreen]\nwallpaper = 42\n[wallpaper]\npath = \"/opt/shared.png\"\n");
+        assert_eq!(config.wallpaper, Some("/opt/shared.png".into()));
+        assert_eq!(lines.len(), 1, "{lines:?}");
     }
 
     #[test]
@@ -467,6 +566,63 @@ mod tests {
             .read(true)
             .write(true)
             .open(&path);
+    }
+
+    /// `contrib/pages/lockscreen.toml` is what the Midgard settings app draws
+    /// this table from, so it has to name the same keys and accept what it
+    /// writes. `ivaldi check-page` checks the file's format, not this.
+    #[test]
+    fn the_settings_page_matches_the_keys_the_app_reads() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("contrib/pages/lockscreen.toml");
+        let text = std::fs::read_to_string(file).expect("read the page file");
+        let page: toml::Table = text.parse().expect("parse the page file");
+        assert_eq!(page["table"].as_str(), Some(TABLE));
+
+        let mut keys = Vec::new();
+        let mut written = format!("[{TABLE}]\n");
+        for section in page["section"].as_array().expect("sections") {
+            for control in section["control"].as_array().expect("controls") {
+                let key = control["key"].as_str().expect("a key");
+                let kind = control["type"].as_str().expect("a type");
+                // The app has no default value and no range for any key, so
+                // the page must give none.
+                for extra in ["default", "min", "max"] {
+                    assert!(control.get(extra).is_none(), "{key} has `{extra}`");
+                }
+                // A value of the form the settings app saves for this type.
+                let value = match kind {
+                    "file" => "\"~/picture.png\"",
+                    "decimal" => "-12.5",
+                    other => panic!("no sample value for a `{other}` control"),
+                };
+                written.push_str(&format!("{key} = {value}\n"));
+                keys.push((key, kind));
+            }
+        }
+        assert_eq!(
+            keys,
+            [
+                ("wallpaper", "file"),
+                ("avatar", "file"),
+                ("latitude", "decimal"),
+                ("longitude", "decimal"),
+            ]
+        );
+
+        let (config, lines) = Scratch::new("page").load(&written);
+        assert!(lines.is_empty(), "{lines:?}");
+        // No `..` here: a new setting stops this test compiling until it is
+        // named below. Naming it is not enough: whoever adds it must also add
+        // an assertion here, the key to the expected list above, and a control
+        // to the page file.
+        let LockscreenConfig {
+            wallpaper,
+            latitude,
+            longitude,
+            avatar,
+        } = config;
+        assert!(wallpaper.is_some() && avatar.is_some());
+        assert_eq!((latitude, longitude), (Some(-12.5), Some(-12.5)));
     }
 
     #[test]

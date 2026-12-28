@@ -8,7 +8,7 @@ bar) — this file is derived from its `CLAUDE.md`. Themed from
 waycrate sibling of the panel's `iced_layershell`), PAM via `pam-client2`.
 
 The design source of truth is the
-[Midgard style guide at 2.4.1](https://github.com/MidgardDesktop/libmidgard/blob/libmidgard-v2.4.1/design/MIDGARD-STYLE-GUIDE.md),
+[Midgard style guide at 2.6.0](https://github.com/MidgardDesktop/libmidgard/blob/libmidgard-v2.6.0/design/MIDGARD-STYLE-GUIDE.md),
 the "Lock" surface especially — wallpaper ground; clock, date, temperature centred;
 nothing else at rest; click reveals avatar → name → password. Full context and the
 decisions behind this crate live in this repo's `PLAN.md` — its **Architecture** section
@@ -111,7 +111,7 @@ together). The folder is `midgard-config`'s choice (`MIDGARD_CONFIG_DIR` include
 
 ```toml
 [lockscreen]
-wallpaper = "~/Pictures/wallpaper.png"  # default: plain background
+wallpaper = "~/Pictures/wallpaper.png"  # default: the shared [wallpaper] path, else plain background
 avatar = "~/Pictures/me.png"            # default: ~/.face, else initials
 latitude = 51.5074                      # default: no temperature line
 longitude = -0.1278
@@ -123,12 +123,16 @@ longitude = -0.1278
   panics when stderr is a closed pipe).
 - A missing file or table is silent. A file that does not parse, or a bad value, gives the
   defaults for the whole table and one line on stderr with the file and line.
+- When `[lockscreen]` names no `wallpaper`, the `path` of the shared `[wallpaper]` table is
+  used. A mistake in that table drops only that table.
 - Never write to `config.toml`: other apps share it. For a live test, set
   `MIDGARD_CONFIG_DIR` to a scratch folder.
 - A leftover `lockscreen.toml` (or `.kdl`) in the old folder is not read. The user moves
   it by hand: add `[lockscreen]` to `config.toml`, copy the old lines below it, delete the
   old file.
 - The wallpaper cache is in `$XDG_CACHE_HOME/midgard`, else `~/.cache/midgard`.
+- `contrib/pages/lockscreen.toml` describes this table for the settings app (ivaldi). A new
+  or changed key changes it too; a test in `config.rs` compares them.
 
 ## Design language (binding — libmidgard is the authority)
 
@@ -239,7 +243,7 @@ kill %1   # or: pkill -f 'niri -c /tmp/nested-niri.kdl'
 ## Conventions
 
 - The `libmidgard` dependency is pinned to a release tag (currently
-  `tag = "libmidgard-v2.4.1"`, with a matching `version`, feature `live`). Bumping it is a
+  `tag = "libmidgard-v2.6.0"`, with a matching `version`, feature `live`). Bumping it is a
   deliberate, reviewed change — never switch to `branch = "main"`. Update the style guide
   links with every bump. `live` needs iced's `tokio` feature.
 - **PAM crate: `pam-client2`.** Survey (2026-08-02) of the three live options on
@@ -311,7 +315,8 @@ If release-guard goes red, someone loosened the cfg on the guard — that is a s
 finding (the unlock-edge rule), not a build problem to fix by deleting the job.
 `pkgbuild-release.yml` + `contrib/aur/PKGBUILD` (copied from the siblings' setup)
 attach a filled-in Arch PKGBUILD to each GitHub release; the package installs the
-binary, its `midgard-lockscreen` symlink, the PAM policy (`backup=`-protected), and
+binary, its `midgard-lockscreen` symlink, the PAM policy (`backup=`-protected), the
+settings page (`contrib/pages/lockscreen.toml`, to `/usr/share/midgard/pages`), and
 licenses. It replaces `saola-lockscreen` and deliberately does not provide it (see the
 PKGBUILD's comment); the session app (saola-session, to be `vordr`) must change with it.
 Release tags are `v<version>`; releases up to 0.3.0 were tagged `saola-lockscreen-v*`,

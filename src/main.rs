@@ -314,8 +314,8 @@
 //! correct "not loaded yet" visual) and returns the decode as a `Task`,
 //! batched alongside the temperature module's boot-time fetch; the result
 //! lands via the new `Message::WallpaperLoaded` arm below. See
-//! `wallpaper::load_task`'s doc comment for the dispatch pattern (copied from
-//! `auth::PamAuthenticator::authenticate`) and this file's `Message` doc
+//! `wallpaper::load_task`'s doc comment for how the decode is dispatched (a
+//! plain thread, so that exit never waits for it) and this file's `Message` doc
 //! comment for the hand-written `Debug` this required. The avatar resolve and
 //! `Account::current` stay synchronous and in `boot`, deliberately — the
 //! review considered moving them too and accepted leaving them (an avatar
@@ -1354,6 +1354,54 @@ mod tests {
             assert_eq!(recorder.passwords(), ["hunter2"]);
             let [answer] = &messages(attempt)[..] else {
                 panic!("expected one answer for {contents:?}");
+            };
+            let unlock = messages(app.update(answer.clone()));
+            assert!(matches!(unlock[..], [Message::UnLock]), "{unlock:?}");
+        }
+    }
+
+    /// Nothing about the wallpaper reaches the lock: with a `[wallpaper]`
+    /// table that cannot be used, or an image that cannot be read, the app
+    /// starts, stays locked on the plain background, and unlocks on a correct
+    /// password.
+    #[test]
+    fn a_broken_wallpaper_does_not_touch_locking_or_unlocking() {
+        let cases = [
+            ("broken-table", "[wallpaper]\npath = 42\n"),
+            ("missing", "[wallpaper]\npath = \"/nonexistent/w.png\"\n"),
+            (
+                "missing-own",
+                "[lockscreen]\nwallpaper = \"/nonexistent/w.png\"\n",
+            ),
+            // A folder is there, and cannot be read as an image.
+            ("folder", "[wallpaper]\npath = \"/\"\n"),
+        ];
+        for (name, contents) in cases {
+            let dir = ConfigDir::new(&format!("wallpaper-{name}"));
+            std::fs::create_dir_all(&dir.0).expect("create the scratch config dir");
+            std::fs::write(dir.0.join("config.toml"), contents).expect("write config.toml");
+            let file = midgard_config::Config::in_dir(&dir.0);
+            let (settings, _) = config::read(&file, None, None);
+
+            let recorder = Arc::new(Recorder::default());
+            let account = auth::Account {
+                username: "test".into(),
+                display_name: "Test User".into(),
+            };
+            let (mut app, started) = Lockscreen::with_settings(settings, account, recorder.clone());
+            for message in messages(started) {
+                assert!(!matches!(message, Message::UnLock), "{name}");
+                let _ = app.update(message);
+            }
+            assert!(app.wallpaper.is_none(), "{name}");
+            assert!(!app.reveal.is_awake(), "{name}");
+
+            let _ = send(&mut app, reveal::Message::Woke);
+            type_password(&mut app, "hunter2");
+            let attempt = send(&mut app, reveal::Message::Submitted);
+            assert_eq!(recorder.passwords(), ["hunter2"]);
+            let [answer] = &messages(attempt)[..] else {
+                panic!("expected one answer for {name}");
             };
             let unlock = messages(app.update(answer.clone()));
             assert!(matches!(unlock[..], [Message::UnLock]), "{unlock:?}");

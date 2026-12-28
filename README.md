@@ -9,7 +9,7 @@ mode you select (see [Theme](#theme)); this crate hardcodes no color or size of 
 conventions (module pattern, repo layout, PLAN.md-driven history) this crate copies.
 
 The binding spec is the "Lock" surface of the
-[Midgard style guide](https://github.com/MidgardDesktop/libmidgard/blob/libmidgard-v2.4.1/design/MIDGARD-STYLE-GUIDE.md): wallpaper ground; clock, date, and
+[Midgard style guide](https://github.com/MidgardDesktop/libmidgard/blob/libmidgard-v2.6.0/design/MIDGARD-STYLE-GUIDE.md): wallpaper ground; clock, date, and
 temperature centred; nothing else at rest. Click or any key reveals an avatar, the
 user's display name, and a password field. Authentication is PAM, run on a blocking
 thread so the UI never stalls.
@@ -135,7 +135,7 @@ mode = "dark"       # "light", "dark" or "auto"
 - A missing or broken `theme.toml` or theme file never stops the lock screen: at start it
   uses the built-in default theme, and later it keeps the theme it has.
 
-The [style guide](https://github.com/MidgardDesktop/libmidgard/blob/libmidgard-v2.4.1/design/MIDGARD-STYLE-GUIDE.md#10-configuration) describes the file.
+The [style guide](https://github.com/MidgardDesktop/libmidgard/blob/libmidgard-v2.6.0/design/MIDGARD-STYLE-GUIDE.md#10-configuration) describes the file.
 
 ## Configuring it
 
@@ -143,9 +143,53 @@ The settings are the `[lockscreen]` table of `~/.config/midgard/config.toml`, th
 all Midgard apps share. The file, the table and every key in it are optional. The lock
 screen reads them once, at start, and never writes to the file.
 
+### Settings page
+
+The lock screen ships a page file, [`contrib/pages/lockscreen.toml`](contrib/pages/lockscreen.toml),
+so that the Midgard settings app, [ivaldi](https://github.com/MidgardDesktop/ivaldi), can
+show these settings in a window. The Arch package installs it as
+`/usr/share/midgard/pages/lockscreen.toml`. The page covers the four keys of the
+[`[lockscreen]` table](#the-lockscreen-table). The shared `[wallpaper]` table is not part of it.
+
+After a change to the page file, check it against the
+[page format](https://github.com/MidgardDesktop/ivaldi/blob/dev/docs/PAGE-FORMAT.md):
+
+```bash
+ivaldi check-page contrib/pages/lockscreen.toml
+```
+
+That command checks the format only. `cargo test` checks that the page's keys are the
+ones the lock screen reads.
+
+### Wallpaper
+
+The lock screen shows the image of the `[wallpaper]` table, which every Midgard app
+reads, so one setting covers the desktop and the lock screen:
+
+```toml
+[wallpaper]
+path = "~/Pictures/wallpaper.png"
+```
+
+To show a different image on the lock screen, add `wallpaper` to `[lockscreen]`. It wins
+over `[wallpaper]`:
+
 ```toml
 [lockscreen]
-wallpaper = "~/Pictures/wallpaper.png"
+wallpaper = "~/Pictures/lock.png"
+```
+
+`path` must be absolute or start with `~/`. The other keys of `[wallpaper]` are for the
+login screen and do not change the lock screen. With neither setting, or with an image
+that cannot be read or decoded, the lock screen draws the theme's plain shell background.
+A mistake in `[wallpaper]` gives one line on stderr, and the rest of `[lockscreen]` still
+applies. A change of image applies from the next lock.
+
+### The `[lockscreen]` table
+
+```toml
+[lockscreen]
+wallpaper = "~/Pictures/lock.png"
 latitude = 51.5074
 longitude = -0.1278
 avatar = "~/Pictures/me.png"
@@ -153,7 +197,7 @@ avatar = "~/Pictures/me.png"
 
 | Key | Default | Notes |
 |---|---|---|
-| `wallpaper` | none (plain background) | A path. The wallpaper ground, cover-fit. A path that cannot be read or decoded gives the theme's plain shell background. A leading `~/` is your home folder. |
+| `wallpaper` | `[wallpaper]` `path` | A path. The image for the lock screen only, cover-fit (see [Wallpaper](#wallpaper)). A leading `~/` is your home folder. |
 | `latitude`, `longitude` | none | A TOML integer or float; `inf` and `nan` are refused. They feed the Open-Meteo outdoor temperature (see [Privacy](#privacy--known-limitations)). Set both: one alone counts as neither. |
 | `avatar` | none | A path. Replaces the avatar in the unlock prompt. Without it, `~/.face` is used, then a disc with your initials. A leading `~/` is your home folder. |
 
@@ -238,7 +282,7 @@ You can delete the old cache, `~/.cache/saola/lockscreen-wallpaper.rgba`.
 The lock surface is a **shell surface**: every style helper gets `Chrome::Shell`, and the
 selected theme decides whether that is light or dark. Every color, shape and size comes from
 [libmidgard](https://github.com/MidgardDesktop/libmidgard)'s theme; the code hardcodes none. The
-[style guide at 2.4.1](https://github.com/MidgardDesktop/libmidgard/blob/libmidgard-v2.4.1/design/MIDGARD-STYLE-GUIDE.md)
+[style guide at 2.6.0](https://github.com/MidgardDesktop/libmidgard/blob/libmidgard-v2.6.0/design/MIDGARD-STYLE-GUIDE.md)
 and this repo's `CLAUDE.md` are the binding references.
 
 ## Docs
