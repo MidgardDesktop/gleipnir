@@ -246,8 +246,7 @@ kill %1   # or: pkill -f 'niri -c /tmp/nested-niri.kdl'
   without unlocking (niri's safety net — see Architecture: this is expected and correct
   behavior for a crashed/killed locker, not a bug).
 - `cargo run` with `dev-unlock` is the only way to get out of a nested lock without a
-  real PAM round-trip; without the feature there is deliberately no unlock path before
-  Stage 4.
+  real PAM round-trip; without the feature, a real PAM login is the only unlock path.
 - **Never lock the real session** to test this crate. Real-session testing happens only
   after Stage 6's security review, from a terminal Jordan drives himself, and only with
   the real PAM stack in place (Stage 7).
