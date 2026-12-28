@@ -211,6 +211,15 @@ pub fn load(path: &Path) -> Option<Handle> {
             return None;
         }
     };
+    // Only a regular file is ever opened. Reading a named pipe waits for a
+    // writer that may never come, and `/dev/zero` never ends.
+    if !metadata.is_file() {
+        crate::config::warn(format_args!(
+            "wallpaper {} is not a file — falling back to the plain background",
+            path.display()
+        ));
+        return None;
+    }
 
     // The fast path: previously decoded pixels, read straight off disk.
     // Either `Option` being `None` (no resolvable cache dir, no usable
@@ -391,30 +400,28 @@ fn scale_to_cap(image: DynamicImage, cap: u32) -> DynamicImage {
 /// hand to `iced::Task::perform` — see this module's doc comment's Stage 7
 /// section for why the decode must not run inline in `boot` any more.
 ///
-/// Dispatch pattern copied verbatim from `auth::PamAuthenticator::
-/// authenticate` (see that function's teaching note for the full
-/// reasoning, not repeated here): prefer `tokio::runtime::Handle::
-/// spawn_blocking` when this future is polled inside a tokio runtime
-/// (always true in practice — `iced` is built with its own `tokio`
-/// feature), falling back to a plain OS thread plus a oneshot channel so a
-/// missing runtime degrades to "the wallpaper takes a beat longer" rather
-/// than a panic. Unlike the PAM case this is never security-relevant — the
-/// worst outcome of every failure path here is still just the ink
-/// fallback — but the crate's no-panic-on-a-runtime-path rule applies
-/// uniformly regardless of stakes.
+/// Teaching note: this is a plain OS thread that answers over a oneshot
+/// channel, **not** tokio's `spawn_blocking` (which `auth.rs` uses for PAM).
+/// When the app exits, the tokio runtime waits for everything on its blocking
+/// pool, so a read that hangs (an image on a dead network mount) would hold
+/// the process open after the unlock. Nobody waits for a plain thread. If it
+/// cannot be started, or panics, the sender is dropped and the answer is
+/// `None`: the plain background.
 pub fn load_task(path: PathBuf) -> Pin<Box<dyn Future<Output = Option<Handle>> + Send>> {
     Box::pin(async move {
-        let work = move || load(&path);
-        match tokio::runtime::Handle::try_current() {
-            Ok(handle) => handle.spawn_blocking(work).await.unwrap_or(None),
-            Err(_) => {
-                let (tx, rx) = tokio::sync::oneshot::channel();
-                std::thread::spawn(move || {
-                    let _ = tx.send(work());
-                });
-                rx.await.unwrap_or(None)
-            }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        // `Builder::spawn` returns an error where `thread::spawn` would panic.
+        let started = std::thread::Builder::new()
+            .name("wallpaper".into())
+            .spawn(move || {
+                let _ = tx.send(load(&path));
+            });
+        if let Err(err) = started {
+            crate::config::warn(format_args!(
+                "cannot load the wallpaper ({err}) — falling back to the plain background"
+            ));
         }
+        rx.await.unwrap_or(None)
     })
 }
 
@@ -514,6 +521,56 @@ mod tests {
         std::fs::remove_file(&path).ok();
 
         assert!(load(&path).is_none());
+    }
+
+    /// A named pipe never ends and `/dev/zero` never stops: neither may be
+    /// read. The config file can name either.
+    #[test]
+    fn a_path_that_is_not_a_regular_file_is_not_read() {
+        let path =
+            std::env::temp_dir().join(format!("gleipnir-wallpaper-pipe-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let c_path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).expect("path");
+        // SAFETY: `c_path` is a valid NUL-terminated string that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let read = path.clone();
+        std::thread::spawn(move || sender.send(load(&read).is_none()));
+        let refused = receiver.recv_timeout(std::time::Duration::from_secs(2));
+
+        // Let a reader that is stuck on the pipe finish: opening it for
+        // reading and writing never blocks, and closing it ends the file.
+        let _ = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(refused, Ok(true));
+    }
+
+    /// The runtime waits for its blocking pool when the app exits, so a read
+    /// that hangs there would hold the exit up after the unlock. The pool here
+    /// is full: the load has to finish without it.
+    #[test]
+    fn loading_does_not_use_the_runtimes_blocking_pool() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .build()
+            .expect("a runtime");
+        let (release, busy) = std::sync::mpsc::channel::<()>();
+        runtime.spawn_blocking(move || busy.recv());
+
+        let path = std::env::temp_dir().join("gleipnir-test-wallpaper-definitely-missing.png");
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let task = load_task(path);
+        std::thread::scope(|scope| {
+            scope.spawn(|| sender.send(runtime.block_on(task).is_none()));
+            let done = receiver.recv_timeout(std::time::Duration::from_secs(2));
+            // Free the pool, so that the scope can end either way.
+            drop(release);
+            assert_eq!(done, Ok(true));
+        });
     }
 
     /// The cache roundtrip: what `encode_cache` writes, `decode_cache`

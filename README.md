@@ -143,9 +143,35 @@ The settings are the `[lockscreen]` table of `~/.config/midgard/config.toml`, th
 all Midgard apps share. The file, the table and every key in it are optional. The lock
 screen reads them once, at start, and never writes to the file.
 
+### Wallpaper
+
+The lock screen shows the image of the `[wallpaper]` table, which every Midgard app
+reads, so one setting covers the desktop and the lock screen:
+
+```toml
+[wallpaper]
+path = "~/Pictures/wallpaper.png"
+```
+
+To show a different image on the lock screen, add `wallpaper` to `[lockscreen]`. It wins
+over `[wallpaper]`:
+
 ```toml
 [lockscreen]
-wallpaper = "~/Pictures/wallpaper.png"
+wallpaper = "~/Pictures/lock.png"
+```
+
+`path` must be absolute or start with `~/`. The other keys of `[wallpaper]` are for the
+login screen and do not change the lock screen. With neither setting, or with an image
+that cannot be read or decoded, the lock screen draws the theme's plain shell background.
+A mistake in `[wallpaper]` gives one line on stderr, and the rest of `[lockscreen]` still
+applies. A change of image applies from the next lock.
+
+### The `[lockscreen]` table
+
+```toml
+[lockscreen]
+wallpaper = "~/Pictures/lock.png"
 latitude = 51.5074
 longitude = -0.1278
 avatar = "~/Pictures/me.png"
@@ -153,7 +179,7 @@ avatar = "~/Pictures/me.png"
 
 | Key | Default | Notes |
 |---|---|---|
-| `wallpaper` | none (plain background) | A path. The wallpaper ground, cover-fit. A path that cannot be read or decoded gives the theme's plain shell background. A leading `~/` is your home folder. |
+| `wallpaper` | `[wallpaper]` `path` | A path. The image for the lock screen only, cover-fit (see [Wallpaper](#wallpaper)). A leading `~/` is your home folder. |
 | `latitude`, `longitude` | none | A TOML integer or float; `inf` and `nan` are refused. They feed the Open-Meteo outdoor temperature (see [Privacy](#privacy--known-limitations)). Set both: one alone counts as neither. |
 | `avatar` | none | A path. Replaces the avatar in the unlock prompt. Without it, `~/.face` is used, then a disc with your initials. A leading `~/` is your home folder. |
 

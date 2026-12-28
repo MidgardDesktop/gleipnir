@@ -14,6 +14,10 @@
 //! [`LockscreenConfig`] through serde's `Deserialize` trait. The settings are
 //! read **once**, at start. This module never writes to the file.
 //!
+//! With no `wallpaper` of its own, the locker draws the image of the shared
+//! `[wallpaper]` table (`path`), the one the desktop shows. That table's type
+//! is [`midgard_config::Wallpaper`].
+//!
 //! # Nothing here may stop the lock
 //!
 //! The settings are read *before* the session is locked, so a problem with
@@ -38,12 +42,15 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use midgard_config::Config;
+use midgard_config::{Config, ConfigError, Wallpaper};
 use serde::de::{self, value::MapAccessDeserializer, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 
 /// The locker's table in `config.toml`.
 const TABLE: &str = "lockscreen";
+
+/// The table every Midgard app reads the desktop image from.
+const WALLPAPER_TABLE: &str = "wallpaper";
 
 /// How long the lock waits for the settings. A local file takes well under a
 /// millisecond.
@@ -53,7 +60,8 @@ const LOAD_LIMIT: Duration = Duration::from_secs(1);
 /// second value behind an absent key, only "draw nothing" or "look elsewhere".
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LockscreenConfig {
-    /// The wallpaper ground, cover-fit. A leading `~/` is `$HOME`.
+    /// The wallpaper ground, cover-fit. A leading `~/` is `$HOME`. When
+    /// `[lockscreen]` names none, this is the shared `[wallpaper]` `path`.
     pub wallpaper: Option<PathBuf>,
     /// Degrees north, for the Open-Meteo temperature. Always finite.
     pub latitude: Option<f64>,
@@ -156,17 +164,26 @@ impl LockscreenConfig {
 
 /// The settings in `file`, and the lines to write to stderr about them and
 /// about a leftover settings file in `old_dir`.
-fn read(
+pub(crate) fn read(
     file: &Config,
     old_dir: Option<&Path>,
     new_dir: Option<&Path>,
 ) -> (LockscreenConfig, Vec<String>) {
     let loaded = file.load::<LockscreenConfig>(TABLE);
+    let mut settings = loaded.settings;
     let mut lines = Vec::new();
-    if let Some(error) = &loaded.error {
-        // A parser's message can span lines; the promise is one line.
-        let error = error.to_string().replace('\n', " ");
-        lines.push(format!("{error} — using the default settings"));
+    lines.extend(loaded.error.map(refused));
+    // The shared table is read only when it is needed, so that a mistake in it
+    // is not reported by an app that does not use it.
+    if settings.wallpaper.is_none() {
+        let shared = file.load::<Wallpaper>(WALLPAPER_TABLE);
+        settings.wallpaper = shared.settings.path;
+        if let Some(line) = shared.error.map(refused) {
+            // A file that does not parse fails both reads in the same words.
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
     }
     if let (Some(old_dir), Some(new_dir)) = (old_dir, new_dir) {
         let leftover = ["lockscreen.toml", "lockscreen.kdl"]
@@ -182,7 +199,14 @@ fn read(
             ));
         }
     }
-    (loaded.settings, lines)
+    (settings, lines)
+}
+
+/// The line for a table that could not be used.
+fn refused(error: ConfigError) -> String {
+    // A parser's message can span lines; the promise is one line.
+    let error = error.to_string().replace('\n', " ");
+    format!("{error} — using the default settings")
 }
 
 /// Run `read` on a thread and wait at most `limit` for its settings. The
@@ -335,6 +359,70 @@ mod tests {
             }
         );
         assert!(lines.is_empty(), "{lines:?}");
+    }
+
+    #[test]
+    fn the_shared_wallpaper_is_used_when_the_lockscreen_names_none() {
+        let dir = Scratch::new("shared");
+        for contents in [
+            "[wallpaper]\npath = \"/opt/shared.png\"\n",
+            "[wallpaper]\npath = \"/opt/shared.png\"\n[lockscreen]\nlatitude = 1\n",
+        ] {
+            let (config, lines) = dir.load(contents);
+            assert_eq!(config.wallpaper, Some("/opt/shared.png".into()));
+            assert!(lines.is_empty(), "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn a_leading_tilde_in_the_shared_wallpaper_is_the_home_folder() {
+        let home = std::env::var_os("HOME").map(PathBuf::from).expect("$HOME");
+        let dir = Scratch::new("shared-tilde");
+        let (config, _) = dir.load("[wallpaper]\npath = \"~/w.png\"\n");
+        assert_eq!(config.wallpaper, Some(home.join("w.png")));
+    }
+
+    #[test]
+    fn the_lockscreen_wallpaper_wins_over_the_shared_one() {
+        let dir = Scratch::new("own-wins");
+        // The shared table is not even looked at, so its mistake is silent.
+        for shared in ["path = \"/opt/shared.png\"", "path = 42"] {
+            let (config, lines) = dir.load(&format!(
+                "[wallpaper]\n{shared}\n[lockscreen]\nwallpaper = \"/opt/own.png\"\n"
+            ));
+            assert_eq!(config.wallpaper, Some("/opt/own.png".into()));
+            assert!(lines.is_empty(), "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn a_broken_wallpaper_table_is_refused_and_leaves_the_rest() {
+        let dir = Scratch::new("shared-broken");
+        for bad in [
+            "path = 42",
+            "path = \"relative.png\"",
+            "use_on_login_screen = 1",
+        ] {
+            let (config, lines) =
+                dir.load(&format!("[lockscreen]\nlatitude = 1\n[wallpaper]\n{bad}\n"));
+            assert_eq!(config.wallpaper, None, "{bad}");
+            assert_eq!(config.latitude, Some(1.0), "{bad}");
+            let [message] = &lines[..] else {
+                panic!("expected one line for {bad}, got {lines:?}");
+            };
+            let place = format!("{}:4:", dir.0.join("config.toml").display());
+            assert!(message.contains(&place), "{message}");
+            assert!(!message.contains('\n'), "{message}");
+        }
+    }
+
+    #[test]
+    fn a_broken_lockscreen_table_still_gets_the_shared_wallpaper() {
+        let dir = Scratch::new("shared-broken-own");
+        let (config, lines) =
+            dir.load("[lockscreen]\nwallpaper = 42\n[wallpaper]\npath = \"/opt/shared.png\"\n");
+        assert_eq!(config.wallpaper, Some("/opt/shared.png".into()));
+        assert_eq!(lines.len(), 1, "{lines:?}");
     }
 
     #[test]
