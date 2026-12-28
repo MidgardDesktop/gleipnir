@@ -143,6 +143,24 @@ The settings are the `[lockscreen]` table of `~/.config/midgard/config.toml`, th
 all Midgard apps share. The file, the table and every key in it are optional. The lock
 screen reads them once, at start, and never writes to the file.
 
+### Settings page
+
+The lock screen ships a page file, [`contrib/pages/lockscreen.toml`](contrib/pages/lockscreen.toml),
+so that the Midgard settings app, [ivaldi](https://github.com/MidgardDesktop/ivaldi), can
+show these settings in a window. The Arch package installs it as
+`/usr/share/midgard/pages/lockscreen.toml`. The page covers the four keys of the
+[`[lockscreen]` table](#the-lockscreen-table). The shared `[wallpaper]` table is not part of it.
+
+After a change to the page file, check it against the
+[page format](https://github.com/MidgardDesktop/ivaldi/blob/dev/docs/PAGE-FORMAT.md):
+
+```bash
+ivaldi check-page contrib/pages/lockscreen.toml
+```
+
+That command checks the format only. `cargo test` checks that the page's keys are the
+ones the lock screen reads.
+
 ### Wallpaper
 
 The lock screen shows the image of the `[wallpaper]` table, which every Midgard app

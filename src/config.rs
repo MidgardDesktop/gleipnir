@@ -568,6 +568,61 @@ mod tests {
             .open(&path);
     }
 
+    /// `contrib/pages/lockscreen.toml` is what the Midgard settings app draws
+    /// this table from, so it has to name the same keys and accept what it
+    /// writes. `ivaldi check-page` checks the file's format, not this.
+    #[test]
+    fn the_settings_page_matches_the_keys_the_app_reads() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("contrib/pages/lockscreen.toml");
+        let text = std::fs::read_to_string(file).expect("read the page file");
+        let page: toml::Table = text.parse().expect("parse the page file");
+        assert_eq!(page["table"].as_str(), Some(TABLE));
+
+        let mut keys = Vec::new();
+        let mut written = format!("[{TABLE}]\n");
+        for section in page["section"].as_array().expect("sections") {
+            for control in section["control"].as_array().expect("controls") {
+                let key = control["key"].as_str().expect("a key");
+                let kind = control["type"].as_str().expect("a type");
+                // The app has no default value and no range for any key, so
+                // the page must give none.
+                for extra in ["default", "min", "max"] {
+                    assert!(control.get(extra).is_none(), "{key} has `{extra}`");
+                }
+                // A value of the form the settings app saves for this type.
+                let value = match kind {
+                    "file" => "\"~/picture.png\"",
+                    "decimal" => "-12.5",
+                    other => panic!("no sample value for a `{other}` control"),
+                };
+                written.push_str(&format!("{key} = {value}\n"));
+                keys.push((key, kind));
+            }
+        }
+        assert_eq!(
+            keys,
+            [
+                ("wallpaper", "file"),
+                ("avatar", "file"),
+                ("latitude", "decimal"),
+                ("longitude", "decimal"),
+            ]
+        );
+
+        let (config, lines) = Scratch::new("page").load(&written);
+        assert!(lines.is_empty(), "{lines:?}");
+        // No `..` here: a new setting does not compile until it is named, and
+        // then fails until the page sets it.
+        let LockscreenConfig {
+            wallpaper,
+            latitude,
+            longitude,
+            avatar,
+        } = config;
+        assert!(wallpaper.is_some() && avatar.is_some());
+        assert_eq!((latitude, longitude), (Some(-12.5), Some(-12.5)));
+    }
+
     #[test]
     fn settings_read_in_time_are_used() {
         let dir = Scratch::new("in-time");
