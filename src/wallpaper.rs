@@ -175,7 +175,7 @@ use std::time::SystemTime;
 
 use iced::widget::image::Handle;
 use image::metadata::Orientation;
-use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 
 /// Cache-format magic + version, the first 8 bytes of the cache file. Bump
 /// the trailing digit if the header layout below ever changes, or if the same
@@ -464,19 +464,72 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<Handle> {
 /// function's default memory limit. A quarter turn needs a second buffer as
 /// large as the first, for as long as the turn takes.
 fn open_upright(bytes: &[u8]) -> Option<DynamicImage> {
-    let mut decoder = ImageReader::new(Cursor::new(bytes))
+    let reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
-        .ok()?
-        .into_decoder()
         .ok()?;
+    let format = reader.format();
+    let mut decoder = reader.into_decoder().ok()?;
     let mut limits = Limits::default();
     limits.reserve(decoder.total_bytes()).ok()?;
     decoder.set_limits(limits).ok()?;
 
-    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let orientation = orientation_of(format, bytes, &mut decoder);
     let mut image = DynamicImage::from_decoder(decoder).ok()?;
     image.apply_orientation(orientation);
     Some(image)
+}
+
+/// The orientation that the file asks for, `NoTransforms` when it asks for
+/// none or cannot be read.
+///
+/// `decoder.orientation()` is not safe for every format: it may allocate a
+/// size that the file only claims, and a refused allocation ends the process.
+/// So only the two decoders that were checked are asked (`image` 0.25.10):
+///
+/// - JPEG and PNG copy bytes that were already read, so never more than the
+///   file holds.
+/// - WebP (`image-webp` 0.2.4) allocates the Exif chunk's declared size, up to
+///   4 GiB, before reading it. The chunk is found here instead.
+/// - TIFF (`tiff` 0.11.3) reserves room for the declared number of values, up
+///   to the memory limit. A TIFF file has the layout of an Exif block, so the
+///   tag is read from the file itself.
+/// - The other formats have no orientation in `image`.
+///
+/// Check this list again when the `image` crate is updated.
+fn orientation_of(
+    format: Option<ImageFormat>,
+    bytes: &[u8],
+    decoder: &mut impl ImageDecoder,
+) -> Orientation {
+    let found = match format {
+        Some(ImageFormat::Jpeg | ImageFormat::Png) => decoder.orientation().ok(),
+        Some(ImageFormat::WebP) => webp_exif(bytes).and_then(Orientation::from_exif_chunk),
+        Some(ImageFormat::Tiff) => Orientation::from_exif_chunk(bytes),
+        _ => None,
+    };
+    found.unwrap_or(Orientation::NoTransforms)
+}
+
+/// The Exif chunk of a WebP file, as a slice of `bytes`: `None` when there is
+/// none, or when a chunk claims to be longer than what is left of the file.
+///
+/// A WebP file is `RIFF`, a size, `WEBP`, then chunks: a four-letter name, the
+/// length as 4 bytes, the content, and one padding byte after an odd length.
+fn webp_exif(bytes: &[u8]) -> Option<&[u8]> {
+    if bytes.get(..4)? != b"RIFF" || bytes.get(8..12)? != b"WEBP" {
+        return None;
+    }
+    let mut rest = bytes.get(12..)?;
+    loop {
+        let name = rest.get(..4)?;
+        let length = u32::from_le_bytes(rest.get(4..8)?.try_into().ok()?);
+        let length = usize::try_from(length).ok()?;
+        let content = rest.get(8..)?;
+        if name == b"EXIF" {
+            return content.get(..length);
+        }
+        rest = content.get(length.checked_add(length % 2)?..)?;
+    }
 }
 
 /// Converts an already-decoded [`DynamicImage`] into an RGBA [`Handle`],
@@ -764,8 +817,13 @@ mod tests {
 
     /// Every orientation this crate's tests cover, with the size and the
     /// top-left pixel that [`marked_image`] must have afterwards.
-    fn cases() -> [(&'static str, Vec<u8>, Corner); 5] {
+    fn cases() -> [(&'static str, Vec<u8>, Corner); 6] {
         [
+            (
+                "mirrored, sides swapped (7)",
+                exif_orientation(7),
+                (2, 3, [200, 100, 0, 255]),
+            ),
             (
                 "90 degrees (6)",
                 exif_orientation(6),
@@ -812,10 +870,15 @@ mod tests {
         assert_eq!(corner(decode(&bytes)), (3, 2, [0, 0, 0, 255]));
     }
 
-    /// Cameras write JPEG, which carries the tag in its own segment.
+    /// Cameras write JPEG, which carries the tag in its own segment. The
+    /// stored image is red on the left and blue on the right; a quarter turn
+    /// clockwise puts the red at the top. The halves are much wider than a
+    /// JPEG block, so compression does not mix the two where they are read.
     #[test]
     fn a_jpeg_follows_its_orientation_tag() {
-        let image = DynamicImage::ImageRgb8(image::RgbImage::new(16, 8));
+        let image = DynamicImage::ImageRgb8(image::RgbImage::from_fn(64, 32, |x, _| {
+            image::Rgb(if x < 32 { [255, 0, 0] } else { [0, 0, 255] })
+        }));
         let mut bytes = Vec::new();
         let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut bytes);
         encoder
@@ -823,8 +886,113 @@ mod tests {
             .expect("JPEG holds Exif");
         image.write_with_encoder(encoder).expect("encode a JPEG");
 
-        let (width, height, _) = corner(decode(&bytes));
-        assert_eq!((width, height), (8, 16));
+        let turned = open_upright(&bytes).expect("decode").into_rgb8();
+        assert_eq!(turned.dimensions(), (32, 64));
+        let (top, bottom) = (turned.get_pixel(16, 8), turned.get_pixel(16, 56));
+        assert!(top[0] > 200 && top[2] < 50, "top is {top:?}");
+        assert!(bottom[2] > 200 && bottom[0] < 50, "bottom is {bottom:?}");
+    }
+
+    /// [`marked_image`] as a lossless WebP with an Exif chunk.
+    fn webp_with_exif(exif: Vec<u8>) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut bytes);
+        encoder.set_exif_metadata(exif).expect("WebP holds Exif");
+        marked_image()
+            .write_with_encoder(encoder)
+            .expect("encode a WebP");
+        bytes
+    }
+
+    /// Overwrites the size that the WebP's Exif chunk claims to have.
+    fn claim_exif_size(webp: &mut [u8], size: u32) {
+        let at = webp
+            .windows(4)
+            .position(|name| name == b"EXIF")
+            .expect("an Exif chunk");
+        webp[at + 4..at + 8].copy_from_slice(&size.to_le_bytes());
+    }
+
+    #[test]
+    fn a_webp_follows_its_orientation_tag() {
+        let bytes = webp_with_exif(exif_orientation(6));
+        assert_eq!(corner(decode(&bytes)), (2, 3, [0, 100, 0, 255]));
+    }
+
+    /// The `image` crate's WebP decoder allocates whatever size the chunk
+    /// claims, before it finds that the file is shorter. A refused allocation
+    /// ends the process, and the user's picture is decoded before the lock. So
+    /// the chunk is only ever a slice of the bytes that are there. This checks
+    /// that function itself: with memory overcommit the large allocation
+    /// usually succeeds, so decoding alone would not show it.
+    #[test]
+    fn a_webp_exif_chunk_that_claims_more_than_the_file_holds_is_ignored() {
+        let exif = exif_orientation(6);
+        let mut bytes = webp_with_exif(exif.clone());
+        assert_eq!(webp_exif(&bytes), Some(&exif[..]));
+
+        for size in [u32::MAX, u32::MAX - 1, exif.len() as u32 + 100] {
+            claim_exif_size(&mut bytes, size);
+            assert_eq!(webp_exif(&bytes), None, "{size}");
+            // The image itself is whole, so it shows, unturned.
+            assert_eq!(corner(decode(&bytes)), (3, 2, [0, 0, 0, 255]), "{size}");
+        }
+    }
+
+    /// Cut short anywhere, a WebP gives no Exif chunk or the whole one.
+    #[test]
+    fn a_truncated_webp_does_not_give_a_partial_exif_chunk() {
+        let exif = exif_orientation(6);
+        let bytes = webp_with_exif(exif.clone());
+        for end in 0..bytes.len() {
+            let found = webp_exif(&bytes[..end]);
+            assert!(found.is_none() || found == Some(&exif[..]), "{end}");
+        }
+    }
+
+    /// A 3×2 grey TIFF, each pixel different, with an orientation entry that
+    /// claims to hold `count` values.
+    fn tiff_with_orientation(value: u32, count: u32) -> Vec<u8> {
+        const SHORT: u16 = 3;
+        const LONG: u16 = 4;
+        let entries: [(u16, u16, u32, u32); 10] = [
+            (256, SHORT, 1, 3), // width
+            (257, SHORT, 1, 2), // height
+            (258, SHORT, 1, 8), // bits per sample
+            (259, SHORT, 1, 1), // no compression
+            (262, SHORT, 1, 1), // grey, black is zero
+            (273, LONG, 1, 8),  // where the pixels are
+            (274, SHORT, count, value),
+            (277, SHORT, 1, 1), // samples per pixel
+            (278, SHORT, 1, 2), // rows in the strip
+            (279, LONG, 1, 6),  // bytes in the strip
+        ];
+        let mut bytes = b"II*\0".to_vec();
+        bytes.extend_from_slice(&14u32.to_le_bytes()); // where the entries start
+        bytes.extend_from_slice(&[10, 20, 30, 40, 50, 60]);
+        bytes.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        for (tag, kind, count, value) in entries {
+            bytes.extend_from_slice(&tag.to_le_bytes());
+            bytes.extend_from_slice(&kind.to_le_bytes());
+            bytes.extend_from_slice(&count.to_le_bytes());
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&[0; 4]); // no next block
+        bytes
+    }
+
+    #[test]
+    fn a_tiff_follows_its_orientation_tag() {
+        let turned = corner(decode(&tiff_with_orientation(6, 1)));
+        assert_eq!(turned, (2, 3, [40, 40, 40, 255]));
+    }
+
+    /// The `tiff` crate reserves room for as many values as an entry claims,
+    /// up to the decode limit. The entry is read here without doing that.
+    #[test]
+    fn a_tiff_orientation_that_claims_many_values_is_ignored() {
+        let unturned = corner(decode(&tiff_with_orientation(8, 10_000_000)));
+        assert_eq!(unturned, (3, 2, [10, 10, 10, 255]));
     }
 
     /// A scratch folder for one test, empty at the start.
