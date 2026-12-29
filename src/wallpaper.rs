@@ -168,17 +168,21 @@
 use std::ffi::OsString;
 use std::future::Future;
 use std::hash::{Hash, Hasher};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::time::SystemTime;
 
 use iced::widget::image::Handle;
-use image::DynamicImage;
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 
 /// Cache-format magic + version, the first 8 bytes of the cache file. Bump
-/// the trailing digit if the header layout below ever changes — old files
-/// then fail the magic check and re-decode, instead of being misread.
-const CACHE_MAGIC: &[u8; 8] = b"SAOLAWP1";
+/// the trailing digit if the header layout below ever changes, or if the same
+/// source would now give different pixels — old files then fail the magic
+/// check and re-decode, instead of being misread. The key alone cannot tell:
+/// it only sees the source file. `2`: the orientation tag is followed.
+const CACHE_MAGIC: &[u8; 8] = b"SAOLAWP2";
 
 /// Header layout: magic (8) + key hash (u64 LE) + width (u32 LE) + height
 /// (u32 LE), then exactly `width * height * 4` RGBA bytes.
@@ -198,6 +202,12 @@ const MAX_DIMENSION: u32 = 3840;
 /// with an `Err` except turn it into the same ink fallback, so `None` *is*
 /// this function's error type.
 pub fn load(path: &Path) -> Option<Handle> {
+    load_from(path, cache_file())
+}
+
+/// [`load`] with the cache file's path passed in, so that a test can use a
+/// scratch file instead of the user's cache.
+fn load_from(path: &Path, cache_path: Option<PathBuf>) -> Option<Handle> {
     // Metadata first, not the file contents: on a cache hit the source
     // image's bytes are never read at all — its (path, mtime, size) key is
     // all that's needed to know the cache is still current.
@@ -226,7 +236,6 @@ pub fn load(path: &Path) -> Option<Handle> {
     // mtime) just means "this machine can't cache" — the decode below
     // still works, it's only slower.
     let key = cache_key(path, &metadata);
-    let cache_path = cache_file();
     if let (Some(cache_path), Some(key)) = (&cache_path, key) {
         if let Ok(bytes) = std::fs::read(cache_path) {
             if let Some((width, height, pixels)) = decode_cache(bytes, key) {
@@ -248,7 +257,7 @@ pub fn load(path: &Path) -> Option<Handle> {
         }
     };
 
-    let Some(image) = image::load_from_memory(&bytes).ok() else {
+    let Some(image) = open_upright(&bytes) else {
         crate::config::warn(format_args!(
             "wallpaper {} could not be decoded as an image — falling back to the plain background",
             path.display()
@@ -442,8 +451,85 @@ pub fn load_task(path: PathBuf) -> Pin<Box<dyn Future<Output = Option<Handle>> +
 /// it appears the instant the user interacts, where a frame's delay would
 /// read as a flash.
 pub(crate) fn decode(bytes: &[u8]) -> Option<Handle> {
-    let image = image::load_from_memory(bytes).ok()?;
-    handle_from_dynamic_image(image)
+    handle_from_dynamic_image(open_upright(bytes)?)
+}
+
+/// Decodes `bytes` and turns the image the way its orientation tag (Exif)
+/// says. Cameras store a photo as the sensor saw it and only note how it was
+/// held. A tag that is missing or cannot be read leaves the image as it is;
+/// only a failure to decode the image itself gives `None`.
+///
+/// This is `image::load_from_memory` taken apart, because the tag can only be
+/// asked of the decoder, before the decoder is used up. It keeps that
+/// function's default memory limit. A quarter turn needs a second buffer as
+/// large as the first, for as long as the turn takes.
+fn open_upright(bytes: &[u8]) -> Option<DynamicImage> {
+    let reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let format = reader.format();
+    let mut decoder = reader.into_decoder().ok()?;
+    let mut limits = Limits::default();
+    limits.reserve(decoder.total_bytes()).ok()?;
+    decoder.set_limits(limits).ok()?;
+
+    let orientation = orientation_of(format, bytes, &mut decoder);
+    let mut image = DynamicImage::from_decoder(decoder).ok()?;
+    image.apply_orientation(orientation);
+    Some(image)
+}
+
+/// The orientation that the file asks for, `NoTransforms` when it asks for
+/// none or cannot be read.
+///
+/// `decoder.orientation()` is not safe for every format: it may allocate a
+/// size that the file only claims, and a refused allocation ends the process.
+/// So only the two decoders that were checked are asked (`image` 0.25.10):
+///
+/// - JPEG and PNG copy bytes that were already read, so never more than the
+///   file holds.
+/// - WebP (`image-webp` 0.2.4) allocates the Exif chunk's declared size, up to
+///   4 GiB, before reading it. The chunk is found here instead.
+/// - TIFF (`tiff` 0.11.3) reserves room for the declared number of values, up
+///   to the memory limit. A TIFF file has the layout of an Exif block, so the
+///   tag is read from the file itself.
+/// - The other formats have no orientation in `image`.
+///
+/// Check this list again when the `image` crate is updated.
+fn orientation_of(
+    format: Option<ImageFormat>,
+    bytes: &[u8],
+    decoder: &mut impl ImageDecoder,
+) -> Orientation {
+    let found = match format {
+        Some(ImageFormat::Jpeg | ImageFormat::Png) => decoder.orientation().ok(),
+        Some(ImageFormat::WebP) => webp_exif(bytes).and_then(Orientation::from_exif_chunk),
+        Some(ImageFormat::Tiff) => Orientation::from_exif_chunk(bytes),
+        _ => None,
+    };
+    found.unwrap_or(Orientation::NoTransforms)
+}
+
+/// The Exif chunk of a WebP file, as a slice of `bytes`: `None` when there is
+/// none, or when a chunk claims to be longer than what is left of the file.
+///
+/// A WebP file is `RIFF`, a size, `WEBP`, then chunks: a four-letter name, the
+/// length as 4 bytes, the content, and one padding byte after an odd length.
+fn webp_exif(bytes: &[u8]) -> Option<&[u8]> {
+    if bytes.get(..4)? != b"RIFF" || bytes.get(8..12)? != b"WEBP" {
+        return None;
+    }
+    let mut rest = bytes.get(12..)?;
+    loop {
+        let name = rest.get(..4)?;
+        let length = u32::from_le_bytes(rest.get(4..8)?.try_into().ok()?);
+        let length = usize::try_from(length).ok()?;
+        let content = rest.get(8..)?;
+        if name == b"EXIF" {
+            return content.get(..length);
+        }
+        rest = content.get(length.checked_add(length % 2)?..)?;
+    }
 }
 
 /// Converts an already-decoded [`DynamicImage`] into an RGBA [`Handle`],
@@ -467,7 +553,7 @@ fn handle_from_dynamic_image(image: DynamicImage) -> Option<Handle> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
+    use image::ImageEncoder;
 
     /// A tiny (2×2) valid PNG, built in memory with the same `image` crate
     /// we're testing the decode side of — no fixture file committed to the
@@ -682,5 +768,295 @@ mod tests {
             Some(PathBuf::from("/home/jordan/.cache/midgard"))
         );
         assert_eq!(cache_dir_from(None, None), None);
+    }
+
+    /// A 3×2 image in which every pixel is different: the red channel is the
+    /// column and the green channel the row, so a corner says where it came
+    /// from.
+    fn marked_image() -> DynamicImage {
+        DynamicImage::ImageRgba8(image::RgbaImage::from_fn(3, 2, |x, y| {
+            image::Rgba([x as u8 * 100, y as u8 * 100, 0, 255])
+        }))
+    }
+
+    /// The smallest Exif block that holds only an orientation tag.
+    fn exif_orientation(value: u16) -> Vec<u8> {
+        let mut exif = b"II*\0".to_vec();
+        exif.extend_from_slice(&8u32.to_le_bytes()); // where the entries start
+        exif.extend_from_slice(&1u16.to_le_bytes()); // one entry
+        exif.extend_from_slice(&0x0112u16.to_le_bytes()); // Orientation
+        exif.extend_from_slice(&3u16.to_le_bytes()); // type SHORT
+        exif.extend_from_slice(&1u32.to_le_bytes()); // one value
+        exif.extend_from_slice(&value.to_le_bytes());
+        exif.extend_from_slice(&[0; 6]); // padding, then no next block
+        exif
+    }
+
+    fn png_with_exif(image: &DynamicImage, exif: Vec<u8>) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut encoder = image::codecs::png::PngEncoder::new(&mut bytes);
+        encoder.set_exif_metadata(exif).expect("PNG holds Exif");
+        image.write_with_encoder(encoder).expect("encode a PNG");
+        bytes
+    }
+
+    /// Width, height and the top-left pixel.
+    type Corner = (u32, u32, [u8; 4]);
+
+    fn corner(handle: Option<Handle>) -> Corner {
+        match handle {
+            Some(Handle::Rgba {
+                width,
+                height,
+                pixels,
+                ..
+            }) => (width, height, [pixels[0], pixels[1], pixels[2], pixels[3]]),
+            _ => panic!("expected decoded RGBA pixels"),
+        }
+    }
+
+    /// Every orientation this crate's tests cover, with the size and the
+    /// top-left pixel that [`marked_image`] must have afterwards.
+    fn cases() -> [(&'static str, Vec<u8>, Corner); 6] {
+        [
+            (
+                "mirrored, sides swapped (7)",
+                exif_orientation(7),
+                (2, 3, [200, 100, 0, 255]),
+            ),
+            (
+                "90 degrees (6)",
+                exif_orientation(6),
+                (2, 3, [0, 100, 0, 255]),
+            ),
+            (
+                "270 degrees (8)",
+                exif_orientation(8),
+                (2, 3, [200, 0, 0, 255]),
+            ),
+            (
+                "180 degrees (3)",
+                exif_orientation(3),
+                (3, 2, [200, 100, 0, 255]),
+            ),
+            (
+                "a value outside 1 to 8",
+                exif_orientation(9),
+                (3, 2, [0, 0, 0, 255]),
+            ),
+            (
+                "an unreadable tag",
+                b"not Exif at all".to_vec(),
+                (3, 2, [0, 0, 0, 255]),
+            ),
+        ]
+    }
+
+    /// The user's picture is decoded by [`decode`], which follows the tag.
+    #[test]
+    fn a_picture_follows_its_orientation_tag() {
+        for (name, exif, expected) in cases() {
+            let bytes = png_with_exif(&marked_image(), exif);
+            assert_eq!(corner(decode(&bytes)), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_picture_with_no_orientation_tag_is_left_as_it_is() {
+        let mut bytes = Vec::new();
+        marked_image()
+            .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .expect("encode a PNG");
+        assert_eq!(corner(decode(&bytes)), (3, 2, [0, 0, 0, 255]));
+    }
+
+    /// Cameras write JPEG, which carries the tag in its own segment. The
+    /// stored image is red on the left and blue on the right; a quarter turn
+    /// clockwise puts the red at the top. The halves are much wider than a
+    /// JPEG block, so compression does not mix the two where they are read.
+    #[test]
+    fn a_jpeg_follows_its_orientation_tag() {
+        let image = DynamicImage::ImageRgb8(image::RgbImage::from_fn(64, 32, |x, _| {
+            image::Rgb(if x < 32 { [255, 0, 0] } else { [0, 0, 255] })
+        }));
+        let mut bytes = Vec::new();
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut bytes);
+        encoder
+            .set_exif_metadata(exif_orientation(6))
+            .expect("JPEG holds Exif");
+        image.write_with_encoder(encoder).expect("encode a JPEG");
+
+        let turned = open_upright(&bytes).expect("decode").into_rgb8();
+        assert_eq!(turned.dimensions(), (32, 64));
+        let (top, bottom) = (turned.get_pixel(16, 8), turned.get_pixel(16, 56));
+        assert!(top[0] > 200 && top[2] < 50, "top is {top:?}");
+        assert!(bottom[2] > 200 && bottom[0] < 50, "bottom is {bottom:?}");
+    }
+
+    /// [`marked_image`] as a lossless WebP with an Exif chunk.
+    fn webp_with_exif(exif: Vec<u8>) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut bytes);
+        encoder.set_exif_metadata(exif).expect("WebP holds Exif");
+        marked_image()
+            .write_with_encoder(encoder)
+            .expect("encode a WebP");
+        bytes
+    }
+
+    /// Overwrites the size that the WebP's Exif chunk claims to have.
+    fn claim_exif_size(webp: &mut [u8], size: u32) {
+        let at = webp
+            .windows(4)
+            .position(|name| name == b"EXIF")
+            .expect("an Exif chunk");
+        webp[at + 4..at + 8].copy_from_slice(&size.to_le_bytes());
+    }
+
+    #[test]
+    fn a_webp_follows_its_orientation_tag() {
+        let bytes = webp_with_exif(exif_orientation(6));
+        assert_eq!(corner(decode(&bytes)), (2, 3, [0, 100, 0, 255]));
+    }
+
+    /// The `image` crate's WebP decoder allocates whatever size the chunk
+    /// claims, before it finds that the file is shorter. A refused allocation
+    /// ends the process, and the user's picture is decoded before the lock. So
+    /// the chunk is only ever a slice of the bytes that are there. This checks
+    /// that function itself: with memory overcommit the large allocation
+    /// usually succeeds, so decoding alone would not show it.
+    #[test]
+    fn a_webp_exif_chunk_that_claims_more_than_the_file_holds_is_ignored() {
+        let exif = exif_orientation(6);
+        let mut bytes = webp_with_exif(exif.clone());
+        assert_eq!(webp_exif(&bytes), Some(&exif[..]));
+
+        for size in [u32::MAX, u32::MAX - 1, exif.len() as u32 + 100] {
+            claim_exif_size(&mut bytes, size);
+            assert_eq!(webp_exif(&bytes), None, "{size}");
+            // The image itself is whole, so it shows, unturned.
+            assert_eq!(corner(decode(&bytes)), (3, 2, [0, 0, 0, 255]), "{size}");
+        }
+    }
+
+    /// Cut short anywhere, a WebP gives no Exif chunk or the whole one.
+    #[test]
+    fn a_truncated_webp_does_not_give_a_partial_exif_chunk() {
+        let exif = exif_orientation(6);
+        let bytes = webp_with_exif(exif.clone());
+        for end in 0..bytes.len() {
+            let found = webp_exif(&bytes[..end]);
+            assert!(found.is_none() || found == Some(&exif[..]), "{end}");
+        }
+    }
+
+    /// A 3×2 grey TIFF, each pixel different, with an orientation entry that
+    /// claims to hold `count` values.
+    fn tiff_with_orientation(value: u32, count: u32) -> Vec<u8> {
+        const SHORT: u16 = 3;
+        const LONG: u16 = 4;
+        let entries: [(u16, u16, u32, u32); 10] = [
+            (256, SHORT, 1, 3), // width
+            (257, SHORT, 1, 2), // height
+            (258, SHORT, 1, 8), // bits per sample
+            (259, SHORT, 1, 1), // no compression
+            (262, SHORT, 1, 1), // grey, black is zero
+            (273, LONG, 1, 8),  // where the pixels are
+            (274, SHORT, count, value),
+            (277, SHORT, 1, 1), // samples per pixel
+            (278, SHORT, 1, 2), // rows in the strip
+            (279, LONG, 1, 6),  // bytes in the strip
+        ];
+        let mut bytes = b"II*\0".to_vec();
+        bytes.extend_from_slice(&14u32.to_le_bytes()); // where the entries start
+        bytes.extend_from_slice(&[10, 20, 30, 40, 50, 60]);
+        bytes.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        for (tag, kind, count, value) in entries {
+            bytes.extend_from_slice(&tag.to_le_bytes());
+            bytes.extend_from_slice(&kind.to_le_bytes());
+            bytes.extend_from_slice(&count.to_le_bytes());
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&[0; 4]); // no next block
+        bytes
+    }
+
+    #[test]
+    fn a_tiff_follows_its_orientation_tag() {
+        let turned = corner(decode(&tiff_with_orientation(6, 1)));
+        assert_eq!(turned, (2, 3, [40, 40, 40, 255]));
+    }
+
+    /// The `tiff` crate reserves room for as many values as an entry claims,
+    /// up to the decode limit. The entry is read here without doing that.
+    #[test]
+    fn a_tiff_orientation_that_claims_many_values_is_ignored() {
+        let unturned = corner(decode(&tiff_with_orientation(8, 10_000_000)));
+        assert_eq!(unturned, (3, 2, [10, 10, 10, 255]));
+    }
+
+    /// A scratch folder for one test, empty at the start.
+    fn scratch(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("gleipnir-wallpaper-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create the scratch dir");
+        dir
+    }
+
+    /// The wallpaper follows the tag, both when it is decoded and when the
+    /// next lock reads it back from the cache.
+    #[test]
+    fn the_wallpaper_follows_its_orientation_tag() {
+        let dir = scratch("orientation");
+        for (name, exif, expected) in cases() {
+            let source = dir.join("wallpaper.png");
+            let cache = dir.join("cache.rgba");
+            let _ = std::fs::remove_file(&cache);
+            std::fs::write(&source, png_with_exif(&marked_image(), exif)).expect("write");
+
+            let decoded = corner(load_from(&source, Some(cache.clone())));
+            let cached = corner(load_from(&source, Some(cache)));
+            assert_eq!((decoded, cached), (expected, expected), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The cap applies to the turned image.
+    #[test]
+    fn a_turned_wallpaper_is_scaled_to_the_cap() {
+        let dir = scratch("turned-cap");
+        let source = dir.join("wallpaper.png");
+        let wide = DynamicImage::ImageRgba8(image::RgbaImage::new(MAX_DIMENSION * 2, 4));
+        std::fs::write(&source, png_with_exif(&wide, exif_orientation(6))).expect("write");
+
+        let (width, height, _) = corner(load_from(&source, None));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((width, height), (2, MAX_DIMENSION));
+    }
+
+    /// Releases before the tag was followed wrote their cache with the magic
+    /// `SAOLAWP1`, and the source file has not changed since, so its key still
+    /// matches. Those pixels may be the wrong way up: they are not shown.
+    #[test]
+    fn a_cache_from_before_the_turn_is_not_shown() {
+        let dir = scratch("old-cache");
+        let source = dir.join("wallpaper.png");
+        let cache = dir.join("cache.rgba");
+        std::fs::write(&source, png_with_exif(&marked_image(), exif_orientation(6)))
+            .expect("write");
+        let metadata = std::fs::metadata(&source).expect("metadata");
+        let key = cache_key(&source, &metadata).expect("a key");
+
+        let mut old = b"SAOLAWP1".to_vec();
+        old.extend_from_slice(&key.to_le_bytes());
+        old.extend_from_slice(&3u32.to_le_bytes());
+        old.extend_from_slice(&2u32.to_le_bytes());
+        old.extend_from_slice(&[9; 3 * 2 * 4]);
+        std::fs::write(&cache, old).expect("write the old cache");
+
+        let shown = corner(load_from(&source, Some(cache)));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(shown, (2, 3, [0, 100, 0, 255]));
     }
 }
