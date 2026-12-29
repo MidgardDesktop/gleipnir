@@ -36,21 +36,8 @@ before considering a change to `main.rs`'s cfg-gated code done.
 ## Architecture
 
 Single binary crate (an app, not a library — no workspace), mirroring saola-panel's
-layout:
-
-```
-src/
-├── main.rs                  # SessionLock app: boot, update/view wiring, the unlock call
-├── config.rs                # the [lockscreen] table of config.toml: wallpaper, lat/lon, avatar
-├── auth.rs                  # Authenticator trait + PAM impl (a future greeter reuses this)
-├── wallpaper.rs             # wallpaper decoding; any failure gives the plain background
-└── modules/
-    ├── mod.rs
-    ├── clock.rs             # centred clock/date, panel's module pattern
-    ├── temperature.rs       # Open-Meteo, hidden on failure
-    ├── reveal.rs            # the state machine; avatar → name → password flow
-    └── wake.rs              # the fade-in of the reveal; drawing only
-```
+layout. Each file's opening comment says what it is for. The state machine is in
+`src/modules/reveal.rs`; the unlock call is in `src/main.rs`.
 
 ### State machine (the security core — binding)
 
