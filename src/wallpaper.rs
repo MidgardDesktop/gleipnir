@@ -168,17 +168,21 @@
 use std::ffi::OsString;
 use std::future::Future;
 use std::hash::{Hash, Hasher};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::time::SystemTime;
 
 use iced::widget::image::Handle;
-use image::DynamicImage;
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 
 /// Cache-format magic + version, the first 8 bytes of the cache file. Bump
-/// the trailing digit if the header layout below ever changes — old files
-/// then fail the magic check and re-decode, instead of being misread.
-const CACHE_MAGIC: &[u8; 8] = b"SAOLAWP1";
+/// the trailing digit if the header layout below ever changes, or if the same
+/// source would now give different pixels — old files then fail the magic
+/// check and re-decode, instead of being misread. The key alone cannot tell:
+/// it only sees the source file. `2`: the orientation tag is followed.
+const CACHE_MAGIC: &[u8; 8] = b"SAOLAWP2";
 
 /// Header layout: magic (8) + key hash (u64 LE) + width (u32 LE) + height
 /// (u32 LE), then exactly `width * height * 4` RGBA bytes.
@@ -198,6 +202,12 @@ const MAX_DIMENSION: u32 = 3840;
 /// with an `Err` except turn it into the same ink fallback, so `None` *is*
 /// this function's error type.
 pub fn load(path: &Path) -> Option<Handle> {
+    load_from(path, cache_file())
+}
+
+/// [`load`] with the cache file's path passed in, so that a test can use a
+/// scratch file instead of the user's cache.
+fn load_from(path: &Path, cache_path: Option<PathBuf>) -> Option<Handle> {
     // Metadata first, not the file contents: on a cache hit the source
     // image's bytes are never read at all — its (path, mtime, size) key is
     // all that's needed to know the cache is still current.
@@ -226,7 +236,6 @@ pub fn load(path: &Path) -> Option<Handle> {
     // mtime) just means "this machine can't cache" — the decode below
     // still works, it's only slower.
     let key = cache_key(path, &metadata);
-    let cache_path = cache_file();
     if let (Some(cache_path), Some(key)) = (&cache_path, key) {
         if let Ok(bytes) = std::fs::read(cache_path) {
             if let Some((width, height, pixels)) = decode_cache(bytes, key) {
@@ -248,7 +257,7 @@ pub fn load(path: &Path) -> Option<Handle> {
         }
     };
 
-    let Some(image) = image::load_from_memory(&bytes).ok() else {
+    let Some(image) = open_upright(&bytes) else {
         crate::config::warn(format_args!(
             "wallpaper {} could not be decoded as an image — falling back to the plain background",
             path.display()
@@ -442,8 +451,32 @@ pub fn load_task(path: PathBuf) -> Pin<Box<dyn Future<Output = Option<Handle>> +
 /// it appears the instant the user interacts, where a frame's delay would
 /// read as a flash.
 pub(crate) fn decode(bytes: &[u8]) -> Option<Handle> {
-    let image = image::load_from_memory(bytes).ok()?;
-    handle_from_dynamic_image(image)
+    handle_from_dynamic_image(open_upright(bytes)?)
+}
+
+/// Decodes `bytes` and turns the image the way its orientation tag (Exif)
+/// says. Cameras store a photo as the sensor saw it and only note how it was
+/// held. A tag that is missing or cannot be read leaves the image as it is;
+/// only a failure to decode the image itself gives `None`.
+///
+/// This is `image::load_from_memory` taken apart, because the tag can only be
+/// asked of the decoder, before the decoder is used up. It keeps that
+/// function's default memory limit. A quarter turn needs a second buffer as
+/// large as the first, for as long as the turn takes.
+fn open_upright(bytes: &[u8]) -> Option<DynamicImage> {
+    let mut decoder = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_decoder()
+        .ok()?;
+    let mut limits = Limits::default();
+    limits.reserve(decoder.total_bytes()).ok()?;
+    decoder.set_limits(limits).ok()?;
+
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut image = DynamicImage::from_decoder(decoder).ok()?;
+    image.apply_orientation(orientation);
+    Some(image)
 }
 
 /// Converts an already-decoded [`DynamicImage`] into an RGBA [`Handle`],
@@ -467,7 +500,7 @@ fn handle_from_dynamic_image(image: DynamicImage) -> Option<Handle> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
+    use image::ImageEncoder;
 
     /// A tiny (2×2) valid PNG, built in memory with the same `image` crate
     /// we're testing the decode side of — no fixture file committed to the
@@ -682,5 +715,180 @@ mod tests {
             Some(PathBuf::from("/home/jordan/.cache/midgard"))
         );
         assert_eq!(cache_dir_from(None, None), None);
+    }
+
+    /// A 3×2 image in which every pixel is different: the red channel is the
+    /// column and the green channel the row, so a corner says where it came
+    /// from.
+    fn marked_image() -> DynamicImage {
+        DynamicImage::ImageRgba8(image::RgbaImage::from_fn(3, 2, |x, y| {
+            image::Rgba([x as u8 * 100, y as u8 * 100, 0, 255])
+        }))
+    }
+
+    /// The smallest Exif block that holds only an orientation tag.
+    fn exif_orientation(value: u16) -> Vec<u8> {
+        let mut exif = b"II*\0".to_vec();
+        exif.extend_from_slice(&8u32.to_le_bytes()); // where the entries start
+        exif.extend_from_slice(&1u16.to_le_bytes()); // one entry
+        exif.extend_from_slice(&0x0112u16.to_le_bytes()); // Orientation
+        exif.extend_from_slice(&3u16.to_le_bytes()); // type SHORT
+        exif.extend_from_slice(&1u32.to_le_bytes()); // one value
+        exif.extend_from_slice(&value.to_le_bytes());
+        exif.extend_from_slice(&[0; 6]); // padding, then no next block
+        exif
+    }
+
+    fn png_with_exif(image: &DynamicImage, exif: Vec<u8>) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut encoder = image::codecs::png::PngEncoder::new(&mut bytes);
+        encoder.set_exif_metadata(exif).expect("PNG holds Exif");
+        image.write_with_encoder(encoder).expect("encode a PNG");
+        bytes
+    }
+
+    /// Width, height and the top-left pixel.
+    type Corner = (u32, u32, [u8; 4]);
+
+    fn corner(handle: Option<Handle>) -> Corner {
+        match handle {
+            Some(Handle::Rgba {
+                width,
+                height,
+                pixels,
+                ..
+            }) => (width, height, [pixels[0], pixels[1], pixels[2], pixels[3]]),
+            _ => panic!("expected decoded RGBA pixels"),
+        }
+    }
+
+    /// Every orientation this crate's tests cover, with the size and the
+    /// top-left pixel that [`marked_image`] must have afterwards.
+    fn cases() -> [(&'static str, Vec<u8>, Corner); 5] {
+        [
+            (
+                "90 degrees (6)",
+                exif_orientation(6),
+                (2, 3, [0, 100, 0, 255]),
+            ),
+            (
+                "270 degrees (8)",
+                exif_orientation(8),
+                (2, 3, [200, 0, 0, 255]),
+            ),
+            (
+                "180 degrees (3)",
+                exif_orientation(3),
+                (3, 2, [200, 100, 0, 255]),
+            ),
+            (
+                "a value outside 1 to 8",
+                exif_orientation(9),
+                (3, 2, [0, 0, 0, 255]),
+            ),
+            (
+                "an unreadable tag",
+                b"not Exif at all".to_vec(),
+                (3, 2, [0, 0, 0, 255]),
+            ),
+        ]
+    }
+
+    /// The user's picture is decoded by [`decode`], which follows the tag.
+    #[test]
+    fn a_picture_follows_its_orientation_tag() {
+        for (name, exif, expected) in cases() {
+            let bytes = png_with_exif(&marked_image(), exif);
+            assert_eq!(corner(decode(&bytes)), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_picture_with_no_orientation_tag_is_left_as_it_is() {
+        let mut bytes = Vec::new();
+        marked_image()
+            .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .expect("encode a PNG");
+        assert_eq!(corner(decode(&bytes)), (3, 2, [0, 0, 0, 255]));
+    }
+
+    /// Cameras write JPEG, which carries the tag in its own segment.
+    #[test]
+    fn a_jpeg_follows_its_orientation_tag() {
+        let image = DynamicImage::ImageRgb8(image::RgbImage::new(16, 8));
+        let mut bytes = Vec::new();
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut bytes);
+        encoder
+            .set_exif_metadata(exif_orientation(6))
+            .expect("JPEG holds Exif");
+        image.write_with_encoder(encoder).expect("encode a JPEG");
+
+        let (width, height, _) = corner(decode(&bytes));
+        assert_eq!((width, height), (8, 16));
+    }
+
+    /// A scratch folder for one test, empty at the start.
+    fn scratch(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("gleipnir-wallpaper-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create the scratch dir");
+        dir
+    }
+
+    /// The wallpaper follows the tag, both when it is decoded and when the
+    /// next lock reads it back from the cache.
+    #[test]
+    fn the_wallpaper_follows_its_orientation_tag() {
+        let dir = scratch("orientation");
+        for (name, exif, expected) in cases() {
+            let source = dir.join("wallpaper.png");
+            let cache = dir.join("cache.rgba");
+            let _ = std::fs::remove_file(&cache);
+            std::fs::write(&source, png_with_exif(&marked_image(), exif)).expect("write");
+
+            let decoded = corner(load_from(&source, Some(cache.clone())));
+            let cached = corner(load_from(&source, Some(cache)));
+            assert_eq!((decoded, cached), (expected, expected), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The cap applies to the turned image.
+    #[test]
+    fn a_turned_wallpaper_is_scaled_to_the_cap() {
+        let dir = scratch("turned-cap");
+        let source = dir.join("wallpaper.png");
+        let wide = DynamicImage::ImageRgba8(image::RgbaImage::new(MAX_DIMENSION * 2, 4));
+        std::fs::write(&source, png_with_exif(&wide, exif_orientation(6))).expect("write");
+
+        let (width, height, _) = corner(load_from(&source, None));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((width, height), (2, MAX_DIMENSION));
+    }
+
+    /// Releases before the tag was followed wrote their cache with the magic
+    /// `SAOLAWP1`, and the source file has not changed since, so its key still
+    /// matches. Those pixels may be the wrong way up: they are not shown.
+    #[test]
+    fn a_cache_from_before_the_turn_is_not_shown() {
+        let dir = scratch("old-cache");
+        let source = dir.join("wallpaper.png");
+        let cache = dir.join("cache.rgba");
+        std::fs::write(&source, png_with_exif(&marked_image(), exif_orientation(6)))
+            .expect("write");
+        let metadata = std::fs::metadata(&source).expect("metadata");
+        let key = cache_key(&source, &metadata).expect("a key");
+
+        let mut old = b"SAOLAWP1".to_vec();
+        old.extend_from_slice(&key.to_le_bytes());
+        old.extend_from_slice(&3u32.to_le_bytes());
+        old.extend_from_slice(&2u32.to_le_bytes());
+        old.extend_from_slice(&[9; 3 * 2 * 4]);
+        std::fs::write(&cache, old).expect("write the old cache");
+
+        let shown = corner(load_from(&source, Some(cache)));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(shown, (2, 3, [0, 100, 0, 255]));
     }
 }
