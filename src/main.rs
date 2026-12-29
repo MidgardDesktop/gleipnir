@@ -336,6 +336,7 @@
 //! deferred rather than fixed.
 
 mod auth;
+mod cli;
 mod config;
 mod modules;
 mod wallpaper;
@@ -388,6 +389,17 @@ const WALLPAPER_WARMUP_FRAMES: u8 = 10;
 const WALLPAPER_WARMUP_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 
 fn main() -> iced_sessionlock::Result {
+    // Before anything else: all that follows ends in a locked screen, so
+    // `--version`, `--help` and a mistyped argument must leave here.
+    match cli::parse(std::env::args_os().skip(1)) {
+        cli::Command::Lock => {}
+        command => std::process::exit(cli::answer(
+            &command,
+            &mut std::io::stdout(),
+            &mut std::io::stderr(),
+        )),
+    }
+
     application(Lockscreen::boot, Lockscreen::update, Lockscreen::view)
         .theme(Lockscreen::theme)
         .subscription(Lockscreen::subscription)
