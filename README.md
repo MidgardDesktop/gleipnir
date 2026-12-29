@@ -36,6 +36,19 @@ inside a **nested niri instance** instead — see `CLAUDE.md`'s "nested-niri tes
 rule" for the exact procedure (spawn a throwaway windowed niri, run against its
 `WAYLAND_DISPLAY`, never the outer session's).
 
+### Command-line options
+
+`gleipnir` takes no argument to lock the session.
+
+| Option | Result |
+|---|---|
+| `--version` | Prints the version and exits with 0 |
+| `--help` | Prints the usage text and exits with 0 |
+| Anything else | Prints an error on stderr and exits with 2. **The screen is not locked** |
+
+If a key binding, an idle tool or a `locker` setting passes an option from another lock
+program, such as `-f`, remove it. With it, the screen does not lock.
+
 ### The `dev-unlock` feature — and its danger
 
 ```bash
